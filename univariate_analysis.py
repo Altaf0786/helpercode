@@ -1,540 +1,518 @@
+import logging
 from abc import ABC, abstractmethod
+from typing import Dict, List, Optional
+
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 import seaborn as sns
-import statsmodels.api as sm 
-import numpy as np
+import statsmodels.api as sm
 from scipy import stats
-import plotly.express as px
 
-# Define color palettes for visualizations
-color_palette = {
-    'primary': '#1f77b4',   # Blue for primary plots
-    'secondary': '#ff7f0e', # Orange for secondary plots
-    'tertiary': '#2ca02c',  # Green for tertiary plots
-    'dark': '#333333',      # Dark Gray for titles and text
-    'light': '#d62728',     # Red for highlighting
-    'bar_vibrant': ['#ff6f61', '#6b5b95', '#88b04b', '#f7cac9', '#92a8d1']  # Vibrant colors for bar plots
-}
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
+)
 
-# Abstract Base Class for Univariate Analysis Strategy
+# ---------------------------------------------------------------------------
+# Colour palette
+# ---------------------------------------------------------------------------
+_PALETTE = [
+    "#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd",
+    "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf",
+]
+
+def _cycle_palette(n: int) -> List[str]:
+    """Return n colours, cycling through _PALETTE if needed."""
+    return [_PALETTE[i % len(_PALETTE)] for i in range(n)]
+
+
+# ---------------------------------------------------------------------------
+# Abstract Base Class
+# ---------------------------------------------------------------------------
+
 class UnivariateAnalysisStrategy(ABC):
+    """
+    Interface for univariate analysis strategies.
+    Both numerical and categorical strategies must implement analyze().
+    """
+
     @abstractmethod
-    def analyze(self, df: pd.DataFrame, feature: str,plots=None,**kwargs):
+    def analyze(
+        self,
+        df: pd.DataFrame,
+        feature: str,
+        plots: Optional[List[str]] = None,
+        **kwargs,
+    ) -> None:
         """
-        Perform univariate analysis on a specific feature of the dataframe.
+        Run univariate analysis on df[feature].
 
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the feature/column to be analyzed.
-
-        Returns:
-        None: This method visualizes the distribution of the feature.
+        Parameters
+        ----------
+        df      : Input DataFrame.
+        feature : Column to analyse.
+        plots   : List of plot keys to generate. None = all available.
+        **kwargs: Extra keyword args forwarded to individual plot methods.
         """
         pass
 
-# Concrete Strategy for Advanced Numerical Features Analysis
-class NumericalUnivariateAnalysis:
-    def analyze(self, df: pd.DataFrame, feature: str, plots=None,**kwargs):
-        """
-        Perform advanced numerical analysis and visualization on a feature.
-        Displays various plots based on the selected methods.
-        
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the numerical feature/column to be analyzed.
-        plots (list): Optional list of specific plots to generate. If None, all plots are generated.
 
-        Returns:
-        None: Executes various visualization methods.
-        """
-   
+# ---------------------------------------------------------------------------
+# Numerical Univariate Analysis
+# ---------------------------------------------------------------------------
 
-        # Define all available plot methods
-        available_plots = {
-            'histogram_kde': self._plot_histogram_with_kde,
-            'boxplot': self._plot_boxplot,
-            'kde': self._plot_kde,
-            'violin': self._plot_violin,
-            'frequency_polygon': self._plot_frequency_polygon,
-            'density': self._plot_density,
-            'ecdf': self._plot_ecdf,
-            'qq': self._plot_qq,
-            'rug': self._plot_rug,
-            'strip': self._plot_strip,
-            'statistics_and_describe':self._print_statistics
+class NumericalUnivariateAnalysis(UnivariateAnalysisStrategy):
+    """
+    Univariate analysis for numerical features.
+
+    Available plots
+    ---------------
+    histogram_kde, boxplot, kde, violin, frequency_polygon,
+    ecdf, qq, rug, strip, statistics_and_describe
+    """
+
+    def analyze(
+        self,
+        df: pd.DataFrame,
+        feature: str,
+        plots: Optional[List[str]] = None,
+        **kwargs,
+    ) -> None:
+        if feature not in df.columns:
+            raise ValueError(f"Feature '{feature}' not found in DataFrame.")
+        if not pd.api.types.is_numeric_dtype(df[feature]):
+            raise ValueError(f"Feature '{feature}' is not numeric.")
+
+        available: Dict = {
+            "histogram_kde":         self._plot_histogram_kde,
+            "boxplot":               self._plot_boxplot,
+            "kde":                   self._plot_kde,
+            "violin":                self._plot_violin,
+            "frequency_polygon":     self._plot_frequency_polygon,
+            "ecdf":                  self._plot_ecdf,
+            "qq":                    self._plot_qq,
+            "rug":                   self._plot_rug,
+            "strip":                 self._plot_strip,
+            "statistics_and_describe": self._print_statistics,
         }
 
-        # If no specific plots are provided, use all available methods
-        if plots is None:
-            plots = available_plots.keys()
+        selected = plots if plots is not None else list(available.keys())
 
-        # Execute the selected plot methods
-        for plot in plots:
-            if plot in available_plots:
-                available_plots[plot](df, feature)
+        for plot in selected:
+            if plot not in available:
+                logging.warning(
+                    f"Unknown plot '{plot}' for NumericalUnivariateAnalysis. "
+                    f"Available: {list(available.keys())}. Skipping."
+                )
+                continue
+            logging.info(f"NumericalUnivariateAnalysis: '{plot}' for '{feature}'.")
+            available[plot](df, feature, **kwargs)
 
-    def _print_statistics(self, df: pd.DataFrame, feature: str):
-        """
-        Print statistical measures for the numerical feature including mean,
-        median, standard deviation, skewness, kurtosis, trimmed mean, and median 
-        absolute deviation.
+    # ------------------------------------------------------------------
+    # Statistics
+    # ------------------------------------------------------------------
 
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the numerical feature/column to be analyzed.
-        
-        Returns:
-        None: Outputs statistical measures to the console.
-        """
-        
-        print(f"Analysis for Numerical Feature '{feature}':")
-        print("\nDescriptive Statistics:")
-        print(df[feature].describe())
-        
-        print(f"Mean: {df[feature].mean()}")
-        print(f"Median: {df[feature].median()}")
-        print(f"Standard Deviation: {df[feature].std()}")
-        print(f"Skewness: {df[feature].skew()}")
-        print(f"Kurtosis: {df[feature].kurtosis()}")
-        print(f"Trimmed Mean (10%): {stats.trim_mean(df[feature], proportiontocut=0.1)}")
-        print(f"Median Absolute Deviation: {stats.median_abs_deviation(df[feature])}")
+    def _print_statistics(
+        self, df: pd.DataFrame, feature: str, **kwargs
+    ) -> None:
+        s = df[feature].dropna()
+        print(f"\n{'='*50}")
+        print(f"  Statistical Summary — '{feature}'")
+        print(f"{'='*50}")
+        print(s.describe().to_string())
+        print(f"\n  Skewness         : {s.skew():.4f}")
+        print(f"  Kurtosis         : {s.kurtosis():.4f}")
+        print(f"  Trimmed Mean 10% : {stats.trim_mean(s, 0.1):.4f}")
+        print(f"  Median Abs Dev   : {stats.median_abs_deviation(s):.4f}")
+        print(f"  Missing          : {df[feature].isnull().sum()} "
+              f"({df[feature].isnull().mean()*100:.2f}%)")
 
-    def _plot_histogram_with_kde(self, df: pd.DataFrame, feature: str):
-        """
-        Plot histogram with KDE (Kernel Density Estimate) to show the distribution of 
-        the numerical feature.
+    # ------------------------------------------------------------------
+    # Plot methods
+    # ------------------------------------------------------------------
 
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the numerical feature/column to be analyzed.
-
-        Returns:
-        None: Displays a histogram with KDE plot.
-        """
-        plt.figure(figsize=(10, 6))
-        sns.histplot(df[feature], kde=True, bins=30)
-        plt.title(f'Histogram and KDE of {feature}', fontsize=18)
-        plt.xlabel(feature, fontsize=14)
-        plt.ylabel('Density', fontsize=14)
-        plt.grid(True)
+    def _plot_histogram_kde(
+        self, df: pd.DataFrame, feature: str, bins: int = 30, **kwargs
+    ) -> None:
+        fig, ax = plt.subplots(figsize=(10, 5))
+        sns.histplot(df[feature].dropna(), kde=True, bins=bins,
+                     color=_PALETTE[0], ax=ax)
+        ax.axvline(df[feature].mean(),   color="red",    linestyle="--",
+                   linewidth=1.2, label=f"Mean={df[feature].mean():.2f}")
+        ax.axvline(df[feature].median(), color="orange", linestyle=":",
+                   linewidth=1.2, label=f"Median={df[feature].median():.2f}")
+        ax.set_title(f"Histogram + KDE — '{feature}'", fontsize=14)
+        ax.set_xlabel(feature)
+        ax.set_ylabel("Density")
+        ax.legend()
+        ax.grid(True, alpha=0.3)
+        plt.tight_layout()
         plt.show()
 
-    def _plot_boxplot(self, df: pd.DataFrame, feature: str):
-        """
-        Plot a box plot to visualize the distribution and outliers of the numerical feature.
-
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the numerical feature/column to be analyzed.
-
-        Returns:
-        None: Displays a box plot.
-        """
-        plt.figure(figsize=(10, 6))
-        sns.boxplot(data=df, y=feature)
-        plt.title(f'Box Plot of {feature}', fontsize=18)
-        plt.xlabel(feature, fontsize=14)
-        plt.grid(True)
+    def _plot_boxplot(
+        self, df: pd.DataFrame, feature: str, **kwargs
+    ) -> None:
+        fig, ax = plt.subplots(figsize=(8, 5))
+        sns.boxplot(data=df, y=feature, color=_PALETTE[1], ax=ax)
+        ax.set_title(f"Box Plot — '{feature}'", fontsize=14)
+        ax.set_ylabel(feature)
+        ax.grid(True, alpha=0.3)
+        plt.tight_layout()
         plt.show()
 
-    def _plot_kde(self, df: pd.DataFrame, feature: str):
-        """
-        Plot Kernel Density Estimate (KDE) to show the density distribution of the numerical feature.
-
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the numerical feature/column to be analyzed.
-
-        Returns:
-        None: Displays a KDE plot.
-        """
-        plt.figure(figsize=(10, 6))
-        sns.kdeplot(df[feature], fill=True)
-        plt.title(f'Density Plot (KDE) of {feature}', fontsize=18)
-        plt.xlabel(feature, fontsize=14)
-        plt.ylabel('Density', fontsize=14)
-        plt.grid(True)
+    def _plot_kde(
+        self, df: pd.DataFrame, feature: str, **kwargs
+    ) -> None:
+        fig, ax = plt.subplots(figsize=(10, 5))
+        sns.kdeplot(df[feature].dropna(), fill=True,
+                    color=_PALETTE[2], alpha=0.6, ax=ax)
+        ax.set_title(f"KDE — '{feature}'", fontsize=14)
+        ax.set_xlabel(feature)
+        ax.set_ylabel("Density")
+        ax.grid(True, alpha=0.3)
+        plt.tight_layout()
         plt.show()
 
-    def _plot_violin(self, df: pd.DataFrame, feature: str):
-        """
-        Plot a violin plot to show the distribution of the numerical feature with density and box plot.
+    def _plot_violin(
+        self, df: pd.DataFrame, feature: str, **kwargs
+    ) -> None:
+        fig, ax = plt.subplots(figsize=(8, 5))
+        sns.violinplot(data=df, y=feature, color=_PALETTE[3], ax=ax)
+        ax.set_title(f"Violin Plot — '{feature}'", fontsize=14)
+        ax.set_ylabel(feature)
+        ax.grid(True, alpha=0.3)
+        plt.tight_layout()
+        plt.show()
 
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the numerical feature/column to be analyzed.
+    def _plot_frequency_polygon(
+        self, df: pd.DataFrame, feature: str, bins: int = 30, **kwargs
+    ) -> None:
+        counts, edges = np.histogram(df[feature].dropna(), bins=bins)
+        centres       = 0.5 * (edges[:-1] + edges[1:])
+        fig, ax = plt.subplots(figsize=(10, 5))
+        ax.plot(centres, counts, marker="o", color=_PALETTE[4],
+                linewidth=2, markersize=5)
+        ax.fill_between(centres, counts, alpha=0.2, color=_PALETTE[4])
+        ax.set_title(f"Frequency Polygon — '{feature}'", fontsize=14)
+        ax.set_xlabel(feature)
+        ax.set_ylabel("Frequency")
+        ax.grid(True, alpha=0.3)
+        plt.tight_layout()
+        plt.show()
 
-        Returns:
-        None: Displays a violin plot.
-        """
-        plt.figure(figsize=(10, 6))
-        sns.violinplot(data=df, y=feature)
-        plt.title(f'Violin Plot of {feature}', fontsize=18)
-        plt.xlabel(feature, fontsize=14)
-        plt.grid(True)
+    def _plot_ecdf(
+        self, df: pd.DataFrame, feature: str, **kwargs
+    ) -> None:
+        """ECDF using seaborn (no Plotly dependency)."""
+        fig, ax = plt.subplots(figsize=(10, 5))
+        sns.ecdfplot(df[feature].dropna(), color=_PALETTE[0], ax=ax)
+        ax.set_title(f"ECDF — '{feature}'", fontsize=14)
+        ax.set_xlabel(feature)
+        ax.set_ylabel("Cumulative Probability")
+        ax.grid(True, alpha=0.3)
+        plt.tight_layout()
+        plt.show()
+
+    def _plot_qq(
+        self, df: pd.DataFrame, feature: str, **kwargs
+    ) -> None:
+        fig, ax = plt.subplots(figsize=(8, 6))
+        sm.qqplot(df[feature].dropna(), line="45", ax=ax, alpha=0.5,
+                  markerfacecolor=_PALETTE[0], markersize=4)
+        ax.set_title(f"Q-Q Plot — '{feature}'", fontsize=14)
+        ax.grid(True, alpha=0.3)
+        plt.tight_layout()
+        plt.show()
+
+    def _plot_rug(
+        self, df: pd.DataFrame, feature: str, **kwargs
+    ) -> None:
+        fig, ax = plt.subplots(figsize=(10, 3))
+        sns.rugplot(df[feature].dropna(), color=_PALETTE[1],
+                    height=0.5, ax=ax)
+        ax.set_title(f"Rug Plot — '{feature}'", fontsize=14)
+        ax.set_xlabel(feature)
+        ax.grid(True, alpha=0.3)
+        plt.tight_layout()
+        plt.show()
+
+    def _plot_strip(
+        self, df: pd.DataFrame, feature: str, **kwargs
+    ) -> None:
+        fig, ax = plt.subplots(figsize=(8, 5))
+        sns.stripplot(data=df, y=feature, color=_PALETTE[2],
+                      alpha=0.5, jitter=True, ax=ax)
+        ax.set_title(f"Strip Plot — '{feature}'", fontsize=14)
+        ax.set_ylabel(feature)
+        ax.grid(True, alpha=0.3)
+        plt.tight_layout()
         plt.show()
 
 
-    def _plot_frequency_polygon(self, df: pd.DataFrame, feature: str):
-        """
-        Plot a frequency polygon to show the distribution of the numerical feature.
+# ---------------------------------------------------------------------------
+# Categorical Univariate Analysis
+# ---------------------------------------------------------------------------
 
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the numerical feature/column to be analyzed.
-
-        Returns:
-        None: Displays a frequency polygon plot.
-        """
-        hist, bins = np.histogram(df[feature].dropna(), bins=10)
-        bin_centers = 0.5 * (bins[:-1] + bins[1:])
-        plt.figure(figsize=(10, 6))
-        plt.plot(bin_centers, hist, marker='o', linestyle='-', markersize=6)
-        plt.title(f'Frequency Polygon of {feature}', fontsize=18)
-        plt.xlabel(feature, fontsize=14)
-        plt.ylabel('Frequency', fontsize=14)
-        plt.grid(True)
-        plt.show()
-
-    def _plot_density(self, df: pd.DataFrame, feature: str):
-        """
-        Plot a density plot to show the distribution of the numerical feature.
-
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the numerical feature/column to be analyzed.
-
-        Returns:
-        None: Displays a density plot.
-        """
-        plt.figure(figsize=(10, 6))
-        sns.histplot(df[feature], kde=True)
-        plt.title(f'Density Plot of {feature}', fontsize=18)
-        plt.xlabel(feature, fontsize=14)
-        plt.ylabel('Density', fontsize=14)
-        plt.grid(True)
-        plt.show()
-
-    def _plot_ecdf(self, df: pd.DataFrame, feature: str):
-            """
-            Plot a simple Empirical Cumulative Distribution Function (ECDF) using Plotly Express.
-            
-            Parameters:
-            df (pd.DataFrame): The dataframe containing the data.
-            feature (str): The name of the numerical feature/column to be analyzed.
-            
-            Returns:
-            None: Displays the ECDF plot.
-            """
-            # Sort the data for ECDF
-            sorted_data = np.sort(df[feature].dropna())
-            ecdf = np.arange(1, len(sorted_data) + 1) / len(sorted_data)
-
-            # Create a DataFrame for Plotly visualization
-            ecdf_df = pd.DataFrame({feature: sorted_data, 'ECDF': ecdf})
-
-            # Generate the ECDF plot using Plotly Express
-            fig = px.line(
-                ecdf_df, 
-                x=feature, 
-                y='ECDF', 
-                title=f'Empirical Cumulative Distribution Function (ECDF) of {feature}',
-                labels={feature: feature, 'ECDF': 'ECDF'},
-                line_shape='linear'
-            )
-
-            # Show the plot
-            fig.show()
-
-  
-  # Define the function to plot a QQ plot for normality check
-    import statsmodels.api as sm
-    def _plot_qq(self, df: pd.DataFrame, feature: str):
-        """
-        Plot a QQ plot to check the normality of the numerical feature.
-
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the numerical feature/column to be analyzed.
-
-        Returns:
-        None: Displays a QQ plot.
-        """
-            
-        plt.figure(figsize=(10, 6))
-        sm.qqplot(df[feature].dropna(), line='45')  # 'line=45' draws a reference line at 45-degree angle
-        plt.title(f'QQ Plot of {feature}', fontsize=18)
-        plt.grid(True)
-        plt.show()
-
-    def _plot_rug(self, df: pd.DataFrame, feature: str):
-        """
-        Plot a rug plot to show the distribution of individual data points of the numerical feature.
-
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the numerical feature/column to be analyzed.
-
-        Returns:
-        None: Displays a rug plot.
-        """
-        plt.figure(figsize=(10, 6))
-        sns.rugplot(df[feature].dropna())
-        plt.title(f'Rug Plot of {feature}', fontsize=18)
-        plt.grid(True)
-        plt.show()
-
-    def _plot_strip(self, df: pd.DataFrame, feature: str):
-        """
-        Plot a strip plot to show the distribution of the numerical feature.
-
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the numerical feature/column to be analyzed.
-
-        Returns:
-        None: Displays a strip plot.
-        """
-        plt.figure(figsize=(10, 6))
-        sns.stripplot(data=df, y=feature)
-        plt.title(f'Strip Plot of {feature}', fontsize=18)
-        plt.grid(True)
-        plt.show()
-    
-# Concrete Strategy for Categorical Features Analysis
 class CategoricalUnivariateAnalysis(UnivariateAnalysisStrategy):
-    def analyze(self, df: pd.DataFrame, feature: str,plots=None):
-        """
-        Perform categorical feature analysis and visualization.
-        Displays pie chart, exploded pie chart, donut chart, count plot, and frequency table.
+    """
+    Univariate analysis for categorical features.
 
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the categorical feature/column to be analyzed.
+    Available plots
+    ---------------
+    barplot, pie_chart, exploded_pie_chart, donut_chart, countplot,
+    strip_counts, frequency_table
+    """
 
-        Returns:
-        None: Executes various visualization methods.
-        """
-        print(f"Analysis for Categorical Feature '{feature}':")
-       
-        available_plots = {
-            'barplot': self._plot_barplot,
-            'pie_chart': self._plot_pie_chart,
-            'exploded_pie_chart': self._plot_exploded_pie_chart,
-            'donut_chart': self._plot_donut_chart,
-            'countplot': self._plot_countplot,
-            'stripplot_with_counts_and_size': self._plot_stripplot_with_counts_and_size,
-            'frequency_table': self._print_frequency_table
+    def analyze(
+        self,
+        df: pd.DataFrame,
+        feature: str,
+        plots: Optional[List[str]] = None,
+        **kwargs,
+    ) -> None:
+        if feature not in df.columns:
+            raise ValueError(f"Feature '{feature}' not found in DataFrame.")
+
+        available: Dict = {
+            "barplot":              self._plot_barplot,
+            "pie_chart":            self._plot_pie_chart,
+            "exploded_pie_chart":   self._plot_exploded_pie_chart,
+            "donut_chart":          self._plot_donut_chart,
+            "countplot":            self._plot_countplot,
+            "strip_counts":         self._plot_strip_counts,
+            "frequency_table":      self._print_frequency_table,
         }
-        # If no specific plots are provided, use all available methods
-        if plots is None:
-            plots = available_plots.keys()
 
-        # Execute the selected plot methods
-        for plot in plots:
-            if plot in available_plots:
-                available_plots[plot](df, feature)
-                
-                
+        selected = plots if plots is not None else list(available.keys())
 
-    def _plot_barplot(self, df: pd.DataFrame, feature: str):
-        """
-        Plot a bar plot to visualize the frequency of each category in the categorical feature.
+        for plot in selected:
+            if plot not in available:
+                logging.warning(
+                    f"Unknown plot '{plot}' for CategoricalUnivariateAnalysis. "
+                    f"Available: {list(available.keys())}. Skipping."
+                )
+                continue
+            logging.info(
+                f"CategoricalUnivariateAnalysis: '{plot}' for '{feature}'."
+            )
+            available[plot](df, feature, **kwargs)
 
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the categorical feature/column to be analyzed.
+    # ------------------------------------------------------------------
+    # Statistics
+    # ------------------------------------------------------------------
 
-        Returns:
-        None: Displays a bar plot.
-        """
-        plt.figure(figsize=(10, 6))
-        
-        # Get value counts and the corresponding index (categories)
-        value_counts = df[feature].value_counts()
-        
-        # Create the bar plot
-        sns.barplot(x=value_counts.index, y=value_counts.values, palette="Set2")
+    def _print_frequency_table(
+        self, df: pd.DataFrame, feature: str, **kwargs
+    ) -> None:
+        freq = df[feature].value_counts()
+        pct  = df[feature].value_counts(normalize=True).mul(100).round(2)
+        table = pd.DataFrame({"Count": freq, "Percent (%)": pct})
+        print(f"\n{'='*45}")
+        print(f"  Frequency Table — '{feature}'")
+        print(f"{'='*45}")
+        print(table.to_string())
+        print(f"\n  Total non-null: {df[feature].count()}")
+        print(f"  Missing       : {df[feature].isnull().sum()}")
 
-        plt.title(f'Bar Plot of {feature}', fontsize=18, color='darkblue')
-        plt.xlabel(feature, fontsize=14)
-        plt.ylabel('Count', fontsize=14)
-        plt.xticks(rotation=45)
-        plt.grid(True)
+    # ------------------------------------------------------------------
+    # Plot methods
+    # ------------------------------------------------------------------
+
+    def _plot_barplot(
+        self, df: pd.DataFrame, feature: str, **kwargs
+    ) -> None:
+        vc     = df[feature].value_counts()
+        colors = _cycle_palette(len(vc))
+        fig, ax = plt.subplots(figsize=(max(8, len(vc) * 0.8), 5))
+        ax.bar(vc.index.astype(str), vc.values,
+               color=colors, edgecolor="white")
+        ax.set_title(f"Bar Plot — '{feature}'", fontsize=14)
+        ax.set_xlabel(feature)
+        ax.set_ylabel("Count")
+        ax.tick_params(axis="x", rotation=30)
+        ax.grid(axis="y", alpha=0.3)
+        for i, v in enumerate(vc.values):
+            ax.text(i, v + vc.max() * 0.01, str(v),
+                    ha="center", fontsize=9)
+        plt.tight_layout()
+        plt.show()
+
+    def _plot_pie_chart(
+        self, df: pd.DataFrame, feature: str, **kwargs
+    ) -> None:
+        vc = df[feature].value_counts()
+        fig, ax = plt.subplots(figsize=(8, 7))
+        ax.pie(vc.values, labels=vc.index.astype(str),
+               autopct="%1.1f%%", colors=_cycle_palette(len(vc)),
+               startangle=90)
+        ax.set_title(f"Pie Chart — '{feature}'", fontsize=14)
+        plt.tight_layout()
+        plt.show()
+
+    def _plot_exploded_pie_chart(
+        self, df: pd.DataFrame, feature: str, **kwargs
+    ) -> None:
+        vc     = df[feature].value_counts()
+        explode = [0.1] + [0.0] * (len(vc) - 1)
+        fig, ax = plt.subplots(figsize=(8, 7))
+        ax.pie(vc.values, labels=vc.index.astype(str),
+               autopct="%1.1f%%", explode=explode,
+               colors=_cycle_palette(len(vc)), startangle=90)
+        ax.set_title(f"Exploded Pie Chart — '{feature}'", fontsize=14)
+        plt.tight_layout()
+        plt.show()
+
+    def _plot_donut_chart(
+        self, df: pd.DataFrame, feature: str, **kwargs
+    ) -> None:
+        vc = df[feature].value_counts()
+        fig, ax = plt.subplots(figsize=(8, 7))
+        wedges, _, autotexts = ax.pie(
+            vc.values, labels=vc.index.astype(str),
+            autopct="%1.1f%%", colors=_cycle_palette(len(vc)),
+            startangle=90, wedgeprops={"width": 0.4},
+        )
+        ax.set_title(f"Donut Chart — '{feature}'", fontsize=14)
+        plt.tight_layout()
+        plt.show()
+
+    def _plot_countplot(
+        self, df: pd.DataFrame, feature: str, **kwargs
+    ) -> None:
+        fig, ax = plt.subplots(figsize=(max(8, df[feature].nunique() * 0.8), 5))
+        order = df[feature].value_counts().index
+        sns.countplot(data=df, x=feature, order=order,
+                      palette=_cycle_palette(len(order)), ax=ax)
+        ax.set_title(f"Count Plot — '{feature}'", fontsize=14)
+        ax.set_xlabel(feature)
+        ax.set_ylabel("Count")
+        ax.tick_params(axis="x", rotation=30)
+        ax.grid(axis="y", alpha=0.3)
+        plt.tight_layout()
+        plt.show()
+
+    def _plot_strip_counts(
+        self, df: pd.DataFrame, feature: str, **kwargs
+    ) -> None:
+        """Strip plot where y = category count (shows relative category sizes)."""
+        vc_df = (
+            df[feature].value_counts()
+            .reset_index()
+            .rename(columns={feature: feature, "count": "count"})
+        )
+        # pandas ≥2 value_counts().reset_index() → columns [feature, "count"]
+        if "count" not in vc_df.columns:
+            vc_df.columns = [feature, "count"]
+
+        fig, ax = plt.subplots(figsize=(max(8, len(vc_df) * 0.8), 5))
+        sns.stripplot(
+            data=vc_df, x=feature, y="count",
+            size=12, jitter=True, palette=_cycle_palette(len(vc_df)), ax=ax,
+        )
+        ax.set_title(f"Strip Plot (Counts) — '{feature}'", fontsize=14)
+        ax.set_xlabel(feature)
+        ax.set_ylabel("Count")
+        ax.tick_params(axis="x", rotation=30)
+        ax.grid(True, alpha=0.3)
+        plt.tight_layout()
         plt.show()
 
 
-    def _plot_pie_chart(self, df: pd.DataFrame, feature: str):
-        """
-        Plot a pie chart to visualize the distribution of categories in the categorical feature.
+# ---------------------------------------------------------------------------
+# Context Class
+# ---------------------------------------------------------------------------
 
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the categorical feature/column to be analyzed.
-
-        Returns:
-        None: Displays a pie chart.
-        """
-        value_counts = df[feature].value_counts()
-        plt.figure(figsize=(8, 8))
-        plt.pie(value_counts, labels=value_counts.index, autopct='%1.1f%%', colors=color_palette['bar_vibrant'][:len(value_counts)])
-        plt.title(f'Pie Chart of {feature}', fontsize=18, color=color_palette['dark'])
-        plt.show()
-
-    def _plot_exploded_pie_chart(self, df: pd.DataFrame, feature: str):
-        """
-        Plot an exploded pie chart to emphasize a specific category in the pie chart.
-
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the categorical feature/column to be analyzed.
-
-        Returns:
-        None: Displays an exploded pie chart.
-        """
-        value_counts = df[feature].value_counts()
-        explode = [0.1 if i == 0 else 0 for i in range(len(value_counts))]
-        plt.figure(figsize=(8, 8))
-        plt.pie(value_counts, labels=value_counts.index, autopct='%1.1f%%', explode=explode, colors=color_palette['bar_vibrant'][:len(value_counts)])
-        plt.title(f'Exploded Pie Chart of {feature}', fontsize=18, color=color_palette['dark'])
-        plt.show()
-
-    def _plot_donut_chart(self, df: pd.DataFrame, feature: str):
-        """
-        Plot a donut chart, which is essentially a pie chart with a hole in the center.
-
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the categorical feature/column to be analyzed.
-
-        Returns:
-        None: Displays a donut chart.
-        """
-        value_counts = df[feature].value_counts()
-        plt.figure(figsize=(8, 8))
-        wedges, texts, autotexts = plt.pie(value_counts, labels=value_counts.index, autopct='%1.1f%%', startangle=90, colors=color_palette['bar_vibrant'][:len(value_counts)])
-        plt.setp(wedges, width=0.3)  # Make it a donut by creating a hole in the center
-        plt.title(f'Donut Chart of {feature}', fontsize=18, color=color_palette['dark'])
-        plt.show()
-
-    def _plot_countplot(self, df: pd.DataFrame, feature: str):
-        """
-        Plot a count plot to visualize the frequency of each category in the categorical feature.
-
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the categorical feature/column to be analyzed.
-
-        Returns:
-        None: Displays a count plot.
-        """
-        plt.figure(figsize=(10, 6))
-        sns.countplot(x=df[feature], palette=color_palette['bar_vibrant'][:len(df[feature].value_counts())])
-        plt.title(f'Count Plot of {feature}', fontsize=18, color=color_palette['dark'])
-        plt.xlabel(feature, fontsize=14)
-        plt.ylabel('Count', fontsize=14)
-        plt.grid(True)
-        plt.show()
-
-    def _print_frequency_table(self, df: pd.DataFrame, feature: str):
-        """
-        Print a frequency table for the categorical feature, showing the count of each category.
-
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the categorical feature/column to be analyzed.
-
-        Returns:
-        None: Outputs the frequency table to the console.
-        """
-        print(df[feature].value_counts().sort_index())
-
-
-    def _plot_stripplot_with_counts_and_size(self, df: pd.DataFrame, feature: str):
-        """
-        Plot a strip plot where the y-values represent counts of the categories in the categorical feature.
-
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the categorical feature/column to be analyzed.
-
-        Returns:
-        None: Displays a strip plot based on counts and size.
-        """
-        # Get the counts of each category
-        category_counts = df[feature].value_counts().reset_index()
-        category_counts.columns = [feature, 'count']
-        
-        # Create a strip plot with size based on counts
-        plt.figure(figsize=(10, 6))
-        sns.stripplot(x=feature, y='count', data=category_counts, size=10, jitter=True, palette='Set2')
-
-        plt.title(f'Strip Plot of {feature} with Counts', fontsize=18)
-        plt.xlabel(feature, fontsize=14)
-        plt.ylabel('Count', fontsize=14)
-        plt.xticks(rotation=45)
-        plt.grid(True)
-        plt.show()
-    
-
-## Context Class that uses a UnivariateAnalysisStrategy
 class UnivariateAnalyzer:
+    """
+    Context class for univariate analysis using the Strategy pattern.
+
+    Usage
+    -----
+    analyzer = UnivariateAnalyzer(NumericalUnivariateAnalysis())
+    analyzer.execute_analysis(df, "age", plots=["histogram_kde", "boxplot"])
+
+    analyzer.set_strategy(CategoricalUnivariateAnalysis())
+    analyzer.execute_analysis(df, "department")
+    """
+
     def __init__(self, strategy: UnivariateAnalysisStrategy):
-        """
-        Initializes the UnivariateAnalyzer with a specific analysis strategy.
+        if not isinstance(strategy, UnivariateAnalysisStrategy):
+            raise TypeError(
+                "strategy must be a UnivariateAnalysisStrategy instance."
+            )
+        self._strategy = strategy
+        logging.info(
+            f"UnivariateAnalyzer initialised with {type(strategy).__name__}."
+        )
 
-        Parameters:
-        strategy (UnivariateAnalysisStrategy): The strategy to be used for univariate analysis.
-
-        Returns:
-        None
-        """
+    def set_strategy(self, strategy: UnivariateAnalysisStrategy) -> None:
+        """Swap the active analysis strategy."""
+        if not isinstance(strategy, UnivariateAnalysisStrategy):
+            raise TypeError(
+                "strategy must be a UnivariateAnalysisStrategy instance."
+            )
+        logging.info(f"Strategy switched to {type(strategy).__name__}.")
         self._strategy = strategy
 
-    def set_strategy(self, strategy: UnivariateAnalysisStrategy):
+    def execute_analysis(
+        self,
+        df: pd.DataFrame,
+        feature: str,
+        plots: Optional[List[str]] = None,
+        **kwargs,
+    ) -> None:
         """
-        Sets a new strategy for the UnivariateAnalyzer.
+        Run univariate analysis on df[feature] using the active strategy.
 
-        Parameters:
-        strategy (UnivariateAnalysisStrategy): The new strategy to be used for univariate analysis.
-
-        Returns:
-        None
+        Parameters
+        ----------
+        df      : Input DataFrame.
+        feature : Column to analyse.
+        plots   : Specific plot keys. None = all available.
+        **kwargs: Extra args forwarded to individual plot methods.
         """
-        self._strategy = strategy
-
-    def execute_analysis(self, df: pd.DataFrame, feature: str,plots=None,**kwargs):
-        """
-        Executes the univariate analysis using the current strategy.
-
-        Parameters:
-        df (pd.DataFrame): The dataframe containing the data.
-        feature (str): The name of the feature/column to be analyzed.
-
-        Returns:
-        None: Executes the strategy's analysis method and visualizes the results.
-        """
-        self._strategy.analyze(df, feature,plots=None)
+        logging.info(
+            f"UnivariateAnalyzer.execute_analysis: feature='{feature}', "
+            f"strategy={type(self._strategy).__name__}, plots={plots}."
+        )
+        self._strategy.analyze(df, feature, plots=plots, **kwargs)
 
 
-# Example usage of the UnivariateAnalyzer with different strategies.
+# ---------------------------------------------------------------------------
+# Example usage
+# ---------------------------------------------------------------------------
 if __name__ == "__main__":
-    """# Create a sample dataframe for demonstration
-    np.random.seed(0)
+    """
+    import numpy as np
+    import pandas as pd
+
+    np.random.seed(42)
     df = pd.DataFrame({
-        'numerical_feature': np.random.normal(loc=50, scale=10, size=1000),
-        'categorical_feature': np.random.choice(['A', 'B', 'C', 'D'], size=1000)
+        "age":    np.random.normal(35, 10, 500),
+        "salary": np.random.exponential(50000, 500),
+        "dept":   np.random.choice(["HR", "Eng", "Sales", "Finance"], 500),
+        "grade":  np.random.choice(["A", "B", "C", "D"], 500,
+                                   p=[0.1, 0.3, 0.4, 0.2]),
     })
 
-    # Analyzing a numerical feature
-    print("Numerical Feature Analysis:")
+    # Numerical — all plots
     analyzer = UnivariateAnalyzer(NumericalUnivariateAnalysis())
-    analyzer.execute_analysis(df, 'numerical_feature')
+    analyzer.execute_analysis(df, "age")
 
-    # Analyzing a categorical feature
-    print("\nCategorical Feature Analysis:")
+    # Numerical — selected plots only
+    analyzer.execute_analysis(df, "salary",
+                              plots=["histogram_kde", "boxplot", "qq",
+                                     "statistics_and_describe"])
+
+    # Categorical — all plots
     analyzer.set_strategy(CategoricalUnivariateAnalysis())
-    analyzer.execute_analysis(df, 'categorical_feature')"""
-    pass
+    analyzer.execute_analysis(df, "dept")
 
+    # Categorical — selected plots only
+    analyzer.execute_analysis(df, "grade",
+                              plots=["barplot", "pie_chart", "frequency_table"])
+    """
+    pass

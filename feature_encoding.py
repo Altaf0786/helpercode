@@ -1,11 +1,13 @@
 import logging
 from abc import ABC, abstractmethod
-from typing import List, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import category_encoders as ce
 import numpy as np
 import pandas as pd
 from scipy.special import boxcox1p
+from scipy.special import inv_boxcox1p
+from scipy.stats import skew
 from sklearn.preprocessing import (
     MinMaxScaler, Normalizer, PowerTransformer,
     RobustScaler, StandardScaler,
@@ -282,6 +284,17 @@ class YeoJohnsonTransformation(FeatureEngineeringStrategy):
         result[self.features] = self._transformer.transform(result[self.features])
         return result
 
+    def inverse_transform(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Reverse the Yeo-Johnson transform using the fitted lambdas."""
+        if self._transformer is None:
+            raise RuntimeError(
+                "YeoJohnsonTransformation.inverse_transform() called before fit_transform()."
+            )
+        logging.info(f"YeoJohnsonTransformation: inverse_transform on {self.features}.")
+        result = df.copy()
+        result[self.features] = self._transformer.inverse_transform(result[self.features])
+        return result
+
 
 class BoxCoxTransformation(FeatureEngineeringStrategy):
     """
@@ -324,6 +337,17 @@ class BoxCoxTransformation(FeatureEngineeringStrategy):
     def transform(self, df: pd.DataFrame) -> pd.DataFrame:
         logging.info(f"BoxCoxTransformation: transform on {self.features}.")
         return self._apply(df)
+
+    def inverse_transform(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Reverse the boxcox1p transform: inv_boxcox1p(x, lmbda)."""
+        logging.info(f"BoxCoxTransformation: inverse_transform on {self.features}.")
+        result = df.copy()
+        for feature in self.features:
+            if feature not in result.columns:
+                logging.warning(f"Feature '{feature}' not found — skipping.")
+                continue
+            result[feature] = inv_boxcox1p(result[feature], self.lmbda)
+        return result
 
 
 # ---------------------------------------------------------------------------

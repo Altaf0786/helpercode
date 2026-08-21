@@ -1,691 +1,620 @@
 """
 Multivariate Outlier Detection Module
 
-This module provides a comprehensive collection of outlier detection algorithms
-using the Strategy pattern for flexible method selection and execution.
+Strategy pattern implementation for multivariate outlier detection.
 
-Supported Algorithms:
-- One-Class SVM: Support Vector Machine-based detection
-- KNN: K-Nearest Neighbors distance-based detection
-- Isolation Forest: Isolation-based ensemble method
-- LOF: Local Outlier Factor (density-based)
-- DBSCAN: Density-based clustering with outlier identification
-
-Usage:
-    from multi_outlier import OutlierDetection, KNNStrategy
-    detector = OutlierDetection(KNNStrategy(), df, numerical_columns)
-    result_df = detector.detect_outliers(n_neighbors=5)
-    cleaned_df = detector.handle_outliers(method='remove', outlier_column='Outlier_KNN')
+Supported algorithms:
+- OneClassSVM      : SVM-based novelty/outlier detection
+- KNN              : K-Nearest Neighbours distance-based detection
+- IsolationForest  : Isolation-based ensemble method
+- LOF              : Local Outlier Factor (density-based)
+- DBSCAN           : Density-based clustering with outlier identification
 """
 
 import logging
 from abc import ABC, abstractmethod
-from typing import List, Dict, Any, Tuple
-import pandas as pd
-import numpy as np
-from sklearn.svm import OneClassSVM
-from sklearn.neighbors import NearestNeighbors
-from sklearn.ensemble import IsolationForest
-from sklearn.neighbors import LocalOutlierFactor
-from sklearn.cluster import DBSCAN
-import matplotlib.pyplot as plt
-from sklearn.decomposition import PCA
-from sklearn.manifold import TSNE
+from typing import Any, Dict, List, Optional, Tuple
 
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from sklearn.cluster import DBSCAN
+from sklearn.decomposition import PCA
+from sklearn.ensemble import IsolationForest
+from sklearn.manifold import TSNE
+from sklearn.neighbors import LocalOutlierFactor, NearestNeighbors
+from sklearn.svm import OneClassSVM
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
+)
 logger = logging.getLogger(__name__)
 
 
-# Outlier Detection Strategy Interface
+# ---------------------------------------------------------------------------
+# Abstract Base Class
+# ---------------------------------------------------------------------------
+
 class OutlierDetectionStrategy(ABC):
-    """Abstract base class for outlier detection strategies."""
-    
+    """
+    Interface for all outlier detection strategies.
+
+    Subclasses implement detect() — all input validation is handled here
+    in the base class to avoid copy-paste across every strategy.
+    """
+
     @abstractmethod
-    def detect(self, df: pd.DataFrame, numerical_columns: List[str], **kwargs) -> pd.DataFrame:
+    def detect(
+        self,
+        df: pd.DataFrame,
+        numerical_columns: List[str],
+        **kwargs,
+    ) -> pd.DataFrame:
         """
-        Detect outliers in the DataFrame.
-        
-        Args:
-            df: Input DataFrame
-            numerical_columns: List of numeric column names
-            **kwargs: Strategy-specific parameters
-            
-        Returns:
-            DataFrame with outlier detection column added
+        Detect outliers and return a copy of df with an outlier flag column.
+
+        Parameters
+        ----------
+        df                : Input DataFrame. Never mutated.
+        numerical_columns : Numeric columns to use for detection.
+        **kwargs          : Algorithm-specific parameters.
+
+        Returns
+        -------
+        pd.DataFrame : Copy of df with `get_outlier_column_name()` column added
+                       (1 = outlier, 0 = normal).
         """
-        pass
-    
-    @abstractmethod
-    def get_outlier_column_name(self) -> str:
-        """Get the name of the outlier column added by this strategy."""
         pass
 
-# One-Class SVM Strategy
+    @abstractmethod
+    def get_outlier_column_name(self) -> str:
+        """Name of the binary outlier flag column added by this strategy."""
+        pass
+
+    # ------------------------------------------------------------------
+    # Shared validation — called by every concrete detect() method
+    # ------------------------------------------------------------------
+
+    def _validate(
+        self,
+        df: pd.DataFrame,
+        numerical_columns: List[str],
+    ) -> None:
+        """Raise informative errors for common input problems."""
+        if not isinstance(df, pd.DataFrame):
+            raise TypeError(f"Expected DataFrame, got {type(df).__name__}.")
+        if not numerical_columns or not isinstance(numerical_columns, list):
+            raise ValueError("numerical_columns must be a non-empty list.")
+        missing = set(numerical_columns) - set(df.columns)
+        if missing:
+            raise ValueError(f"Columns not found in DataFrame: {missing}.")
+        if len(df) < 2:
+            raise ValueError(
+                f"DataFrame must have at least 2 rows, got {len(df)}."
+            )
+
+    def _log_result(self, name: str, n_outliers: int, n_total: int) -> None:
+        pct = n_outliers / n_total * 100
+        logger.info(
+            f"{name}: detected {n_outliers} outliers "
+            f"({pct:.2f}%) out of {n_total} samples."
+        )
+
+
+# ---------------------------------------------------------------------------
+# Strategy 1 — One-Class SVM
+# ---------------------------------------------------------------------------
+
 class OneClassSVMStrategy(OutlierDetectionStrategy):
-    """One-Class SVM strategy for outlier detection."""
-    
-    OUTLIER_COLUMN = 'Outlier_SVM'
-    
-    def detect(self, df: pd.DataFrame, numerical_columns: List[str], **kwargs) -> pd.DataFrame:
-        """
-        Detect outliers using One-Class SVM algorithm.
-        
-        Args:
-            df: Input DataFrame
-            numerical_columns: List of numeric column names
-            **kwargs: OneClassSVM parameters (nu, kernel, gamma, etc.)
-            
-        Returns:
-            DataFrame with 'Outlier_SVM' binary column added
-            
-        Raises:
-            TypeError: If df is not a DataFrame
-            ValueError: If numerical_columns invalid or empty
-        """
-        try:
-            if not isinstance(df, pd.DataFrame):
-                raise TypeError(f"Expected DataFrame, got {type(df)}")
-            
-            if not numerical_columns or not isinstance(numerical_columns, list):
-                raise ValueError("numerical_columns must be non-empty list")
-            
-            if not all(col in df.columns for col in numerical_columns):
-                missing = set(numerical_columns) - set(df.columns)
-                raise ValueError(f"Columns not found: {missing}")
-            
-            if len(df) < 2:
-                raise ValueError(f"DataFrame must have at least 2 rows, got {len(df)}")
-            
-            result_df = df.copy()
-            logger.debug(f"Starting OneClassSVM on {len(df)} samples, {len(numerical_columns)} features")
-            
-            svm = OneClassSVM(**kwargs)
-            predictions = svm.fit_predict(result_df[numerical_columns])
-            result_df[self.OUTLIER_COLUMN] = (predictions == -1).astype(int)
-            
-            outlier_count = result_df[self.OUTLIER_COLUMN].sum()
-            outlier_pct = (outlier_count / len(df)) * 100
-            logger.info(f"OneClassSVM: Detected {outlier_count} outliers ({outlier_pct:.2f}%)")
-            
-            return result_df
-        except Exception as e:
-            logger.error(f"OneClassSVM detection failed: {str(e)}")
-            raise
-    
+    """
+    One-Class SVM outlier detection.
+
+    Parameters passed via **kwargs:
+    - nu (float)     : Upper bound on fraction of outliers (default 0.1).
+    - kernel (str)   : Kernel type ('rbf', 'linear', etc.).
+    - gamma (str|float): Kernel coefficient.
+    """
+
+    OUTLIER_COLUMN = "Outlier_SVM"
+
+    def detect(
+        self,
+        df: pd.DataFrame,
+        numerical_columns: List[str],
+        **kwargs,
+    ) -> pd.DataFrame:
+        self._validate(df, numerical_columns)
+        result_df = df.copy()
+        logger.info(
+            f"OneClassSVM: running on {len(df)} samples, "
+            f"{len(numerical_columns)} features."
+        )
+        svm = OneClassSVM(**kwargs)
+        predictions = svm.fit_predict(result_df[numerical_columns])
+        result_df[self.OUTLIER_COLUMN] = (predictions == -1).astype(int)
+        self._log_result("OneClassSVM", int(result_df[self.OUTLIER_COLUMN].sum()), len(df))
+        return result_df
+
     def get_outlier_column_name(self) -> str:
-        """Get the outlier column name."""
         return self.OUTLIER_COLUMN
 
-# KNN Strategy
+
+# ---------------------------------------------------------------------------
+# Strategy 2 — KNN
+# ---------------------------------------------------------------------------
+
 class KNNStrategy(OutlierDetectionStrategy):
-    """K-Nearest Neighbors strategy for outlier detection."""
-    
-    OUTLIER_COLUMN = 'Outlier_KNN'
-    
-    def detect(self, df: pd.DataFrame, numerical_columns: List[str], **kwargs) -> pd.DataFrame:
-        """
-        Detect outliers using K-Nearest Neighbors distance-based method.
-        
-        Args:
-            df: Input DataFrame
-            numerical_columns: List of numeric column names
-            **kwargs: NearestNeighbors parameters (n_neighbors, metric, etc.)
-                     Can also include 'percentile' (default: 95) for threshold
-            
-        Returns:
-            DataFrame with 'Outlier_KNN' binary column added
-            
-        Raises:
-            TypeError: If df is not a DataFrame
-            ValueError: If numerical_columns invalid or empty
-        """
-        try:
-            if not isinstance(df, pd.DataFrame):
-                raise TypeError(f"Expected DataFrame, got {type(df)}")
-            
-            if not numerical_columns or not isinstance(numerical_columns, list):
-                raise ValueError("numerical_columns must be non-empty list")
-            
-            if not all(col in df.columns for col in numerical_columns):
-                missing = set(numerical_columns) - set(df.columns)
-                raise ValueError(f"Columns not found: {missing}")
-            
-            if len(df) < 2:
-                raise ValueError(f"DataFrame must have at least 2 rows, got {len(df)}")
-            
-            result_df = df.copy()
-            percentile = kwargs.pop('percentile', 95)
-            
-            logger.debug(f"Starting KNN on {len(df)} samples, {len(numerical_columns)} features")
-            
-            knn = NearestNeighbors(**kwargs)
-            knn.fit(result_df[numerical_columns])
-            distances, indices = knn.kneighbors(result_df[numerical_columns])
-            avg_distances = distances.mean(axis=1)
-            threshold = np.percentile(avg_distances, percentile)
-            result_df[self.OUTLIER_COLUMN] = (avg_distances > threshold).astype(int)
-            
-            outlier_count = result_df[self.OUTLIER_COLUMN].sum()
-            outlier_pct = (outlier_count / len(df)) * 100
-            logger.info(f"KNN: Detected {outlier_count} outliers ({outlier_pct:.2f}%) at {percentile}th percentile")
-            
-            return result_df
-        except Exception as e:
-            logger.error(f"KNN detection failed: {str(e)}")
-            raise
-    
+    """
+    K-Nearest Neighbours distance-based outlier detection.
+
+    Computes the average distance to the k nearest neighbours.
+    Points above the `percentile` threshold are flagged as outliers.
+
+    Parameters passed via **kwargs:
+    - n_neighbors (int): Number of neighbours (default 5).
+    - percentile (int) : Distance percentile threshold (default 95).
+                         Extracted from kwargs before passing to NearestNeighbors.
+    """
+
+    OUTLIER_COLUMN = "Outlier_KNN"
+
+    def detect(
+        self,
+        df: pd.DataFrame,
+        numerical_columns: List[str],
+        **kwargs,
+    ) -> pd.DataFrame:
+        self._validate(df, numerical_columns)
+        result_df  = df.copy()
+        percentile = kwargs.pop("percentile", 95)
+
+        logger.info(
+            f"KNN: running on {len(df)} samples, "
+            f"{len(numerical_columns)} features, "
+            f"percentile threshold={percentile}."
+        )
+        knn = NearestNeighbors(**kwargs)
+        knn.fit(result_df[numerical_columns])
+        distances, _ = knn.kneighbors(result_df[numerical_columns])
+        avg_distances = distances.mean(axis=1)
+        threshold = np.percentile(avg_distances, percentile)
+        result_df[self.OUTLIER_COLUMN] = (avg_distances > threshold).astype(int)
+        self._log_result("KNN", int(result_df[self.OUTLIER_COLUMN].sum()), len(df))
+        return result_df
+
     def get_outlier_column_name(self) -> str:
-        """Get the outlier column name."""
         return self.OUTLIER_COLUMN
 
-# Isolation Forest Strategy
+
+# ---------------------------------------------------------------------------
+# Strategy 3 — Isolation Forest
+# ---------------------------------------------------------------------------
+
 class IsolationForestStrategy(OutlierDetectionStrategy):
-    """Isolation Forest strategy for outlier detection."""
-    
-    OUTLIER_COLUMN = 'Outlier_IF'
-    
-    def detect(self, df: pd.DataFrame, numerical_columns: List[str], **kwargs) -> pd.DataFrame:
-        """
-        Detect outliers using Isolation Forest algorithm.
-        
-        Args:
-            df: Input DataFrame
-            numerical_columns: List of numeric column names
-            **kwargs: IsolationForest parameters (contamination, n_estimators, etc.)
-            
-        Returns:
-            DataFrame with 'Outlier_IF' binary column added
-            
-        Raises:
-            TypeError: If df is not a DataFrame
-            ValueError: If numerical_columns invalid or empty
-        """
-        try:
-            if not isinstance(df, pd.DataFrame):
-                raise TypeError(f"Expected DataFrame, got {type(df)}")
-            
-            if not numerical_columns or not isinstance(numerical_columns, list):
-                raise ValueError("numerical_columns must be non-empty list")
-            
-            if not all(col in df.columns for col in numerical_columns):
-                missing = set(numerical_columns) - set(df.columns)
-                raise ValueError(f"Columns not found: {missing}")
-            
-            if len(df) < 2:
-                raise ValueError(f"DataFrame must have at least 2 rows, got {len(df)}")
-            
-            result_df = df.copy()
-            logger.debug(f"Starting IsolationForest on {len(df)} samples, {len(numerical_columns)} features")
-            
-            iso_forest = IsolationForest(**kwargs)
-            predictions = iso_forest.fit_predict(result_df[numerical_columns])
-            result_df[self.OUTLIER_COLUMN] = (predictions == -1).astype(int)
-            
-            outlier_count = result_df[self.OUTLIER_COLUMN].sum()
-            outlier_pct = (outlier_count / len(df)) * 100
-            logger.info(f"IsolationForest: Detected {outlier_count} outliers ({outlier_pct:.2f}%)")
-            
-            return result_df
-        except Exception as e:
-            logger.error(f"IsolationForest detection failed: {str(e)}")
-            raise
-    
+    """
+    Isolation Forest outlier detection.
+
+    Parameters passed via **kwargs:
+    - contamination (float|str): Expected fraction of outliers (default 'auto').
+    - n_estimators (int)       : Number of trees (default 100).
+    - random_state (int)       : Seed for reproducibility.
+    """
+
+    OUTLIER_COLUMN = "Outlier_IF"
+
+    def detect(
+        self,
+        df: pd.DataFrame,
+        numerical_columns: List[str],
+        **kwargs,
+    ) -> pd.DataFrame:
+        self._validate(df, numerical_columns)
+        result_df = df.copy()
+        logger.info(
+            f"IsolationForest: running on {len(df)} samples, "
+            f"{len(numerical_columns)} features."
+        )
+        iso = IsolationForest(**kwargs)
+        predictions = iso.fit_predict(result_df[numerical_columns])
+        result_df[self.OUTLIER_COLUMN] = (predictions == -1).astype(int)
+        self._log_result("IsolationForest", int(result_df[self.OUTLIER_COLUMN].sum()), len(df))
+        return result_df
+
     def get_outlier_column_name(self) -> str:
-        """Get the outlier column name."""
         return self.OUTLIER_COLUMN
 
-# LOF Strategy
+
+# ---------------------------------------------------------------------------
+# Strategy 4 — LOF
+# ---------------------------------------------------------------------------
+
 class LOFStrategy(OutlierDetectionStrategy):
-    """Local Outlier Factor strategy for density-based outlier detection."""
-    
-    OUTLIER_COLUMN = 'Outlier_LOF'
-    
-    def detect(self, df: pd.DataFrame, numerical_columns: List[str], **kwargs) -> pd.DataFrame:
-        """
-        Detect outliers using Local Outlier Factor (density-based).
-        
-        Args:
-            df: Input DataFrame
-            numerical_columns: List of numeric column names
-            **kwargs: LocalOutlierFactor parameters (n_neighbors, metric, etc.)
-            
-        Returns:
-            DataFrame with 'Outlier_LOF' binary column added
-            
-        Raises:
-            TypeError: If df is not a DataFrame
-            ValueError: If numerical_columns invalid or empty
-        """
-        try:
-            if not isinstance(df, pd.DataFrame):
-                raise TypeError(f"Expected DataFrame, got {type(df)}")
-            
-            if not numerical_columns or not isinstance(numerical_columns, list):
-                raise ValueError("numerical_columns must be non-empty list")
-            
-            if not all(col in df.columns for col in numerical_columns):
-                missing = set(numerical_columns) - set(df.columns)
-                raise ValueError(f"Columns not found: {missing}")
-            
-            if len(df) < 2:
-                raise ValueError(f"DataFrame must have at least 2 rows, got {len(df)}")
-            
-            result_df = df.copy()
-            logger.debug(f"Starting LOF on {len(df)} samples, {len(numerical_columns)} features")
-            
-            lof = LocalOutlierFactor(**kwargs)
-            predictions = lof.fit_predict(result_df[numerical_columns])
-            result_df[self.OUTLIER_COLUMN] = (predictions == -1).astype(int)
-            
-            outlier_count = result_df[self.OUTLIER_COLUMN].sum()
-            outlier_pct = (outlier_count / len(df)) * 100
-            logger.info(f"LOF: Detected {outlier_count} outliers ({outlier_pct:.2f}%)")
-            
-            return result_df
-        except Exception as e:
-            logger.error(f"LOF detection failed: {str(e)}")
-            raise
-    
+    """
+    Local Outlier Factor (density-based) outlier detection.
+
+    Parameters passed via **kwargs:
+    - n_neighbors (int): Number of neighbours (default 20).
+    - metric (str)     : Distance metric.
+    """
+
+    OUTLIER_COLUMN = "Outlier_LOF"
+
+    def detect(
+        self,
+        df: pd.DataFrame,
+        numerical_columns: List[str],
+        **kwargs,
+    ) -> pd.DataFrame:
+        self._validate(df, numerical_columns)
+        result_df = df.copy()
+        logger.info(
+            f"LOF: running on {len(df)} samples, "
+            f"{len(numerical_columns)} features."
+        )
+        lof = LocalOutlierFactor(**kwargs)
+        predictions = lof.fit_predict(result_df[numerical_columns])
+        result_df[self.OUTLIER_COLUMN] = (predictions == -1).astype(int)
+        self._log_result("LOF", int(result_df[self.OUTLIER_COLUMN].sum()), len(df))
+        return result_df
+
     def get_outlier_column_name(self) -> str:
-        """Get the outlier column name."""
         return self.OUTLIER_COLUMN
 
-# DBSCAN Strategy
+
+# ---------------------------------------------------------------------------
+# Strategy 5 — DBSCAN
+# ---------------------------------------------------------------------------
+
 class DBSCANStrategy(OutlierDetectionStrategy):
-    """DBSCAN clustering strategy for density-based outlier detection."""
-    
-    OUTLIER_COLUMN = 'Outlier_DBSCAN'
-    
-    def detect(self, df: pd.DataFrame, numerical_columns: List[str], **kwargs) -> pd.DataFrame:
-        """
-        Detect outliers using DBSCAN (Density-Based Spatial Clustering).
-        
-        Note: Consider standardizing data before using DBSCAN via StandardScaler.
-        
-        Args:
-            df: Input DataFrame (should be standardized for best results)
-            numerical_columns: List of numeric column names
-            **kwargs: DBSCAN parameters (eps, min_samples, metric, etc.)
-            
-        Returns:
-            DataFrame with 'Outlier_DBSCAN' binary column added
-            
-        Raises:
-            TypeError: If df is not a DataFrame
-            ValueError: If numerical_columns invalid or empty
-        """
-        try:
-            if not isinstance(df, pd.DataFrame):
-                raise TypeError(f"Expected DataFrame, got {type(df)}")
-            
-            if not numerical_columns or not isinstance(numerical_columns, list):
-                raise ValueError("numerical_columns must be non-empty list")
-            
-            if not all(col in df.columns for col in numerical_columns):
-                missing = set(numerical_columns) - set(df.columns)
-                raise ValueError(f"Columns not found: {missing}")
-            
-            if len(df) < 2:
-                raise ValueError(f"DataFrame must have at least 2 rows, got {len(df)}")
-            
-            result_df = df.copy()
-            logger.debug(f"Starting DBSCAN on {len(df)} samples, {len(numerical_columns)} features")
-            
-            dbscan = DBSCAN(**kwargs)
-            predictions = dbscan.fit_predict(result_df[numerical_columns])
-            result_df[self.OUTLIER_COLUMN] = (predictions == -1).astype(int)
-            
-            outlier_count = result_df[self.OUTLIER_COLUMN].sum()
-            outlier_pct = (outlier_count / len(df)) * 100
-            logger.info(f"DBSCAN: Detected {outlier_count} outliers ({outlier_pct:.2f}%)")
-            
-            return result_df
-        except Exception as e:
-            logger.error(f"DBSCAN detection failed: {str(e)}")
-            raise
-    
+    """
+    DBSCAN density-based outlier detection.
+    Points not assigned to any cluster (label = -1) are outliers.
+
+    Note: Standardize data before using DBSCAN for best results.
+
+    Parameters passed via **kwargs:
+    - eps (float)        : Maximum distance between neighbours (default 0.5).
+    - min_samples (int)  : Min points to form a core point (default 5).
+    """
+
+    OUTLIER_COLUMN = "Outlier_DBSCAN"
+
+    def detect(
+        self,
+        df: pd.DataFrame,
+        numerical_columns: List[str],
+        **kwargs,
+    ) -> pd.DataFrame:
+        self._validate(df, numerical_columns)
+        result_df = df.copy()
+        logger.info(
+            f"DBSCAN: running on {len(df)} samples, "
+            f"{len(numerical_columns)} features."
+        )
+        dbscan = DBSCAN(**kwargs)
+        predictions = dbscan.fit_predict(result_df[numerical_columns])
+        result_df[self.OUTLIER_COLUMN] = (predictions == -1).astype(int)
+        self._log_result("DBSCAN", int(result_df[self.OUTLIER_COLUMN].sum()), len(df))
+        return result_df
+
     def get_outlier_column_name(self) -> str:
-        """Get the outlier column name."""
         return self.OUTLIER_COLUMN
 
 
-# Outlier Detection Context Class
+# ---------------------------------------------------------------------------
+# Context Class
+# ---------------------------------------------------------------------------
+
 class OutlierDetection:
-    """Context class for managing outlier detection strategies."""
-    
-    def __init__(self, strategy: OutlierDetectionStrategy, df: pd.DataFrame, 
-                 numerical_columns: List[str]):
-        """
-        Initialize outlier detector with strategy.
-        
-        Args:
-            strategy: OutlierDetectionStrategy instance
-            df: Input DataFrame
-            numerical_columns: List of numeric column names
-            
-        Raises:
-            TypeError: If strategy is not OutlierDetectionStrategy or df is not DataFrame
-            ValueError: If numerical_columns invalid
-        """
-        try:
-            if not isinstance(strategy, OutlierDetectionStrategy):
-                raise TypeError("Strategy must be an instance of OutlierDetectionStrategy")
-            
-            if not isinstance(df, pd.DataFrame):
-                raise TypeError("df must be a pandas DataFrame")
-            
-            if not numerical_columns or not isinstance(numerical_columns, list):
-                raise ValueError("numerical_columns must be non-empty list")
-            
-            if not all(col in df.columns for col in numerical_columns):
-                missing = set(numerical_columns) - set(df.columns)
-                raise ValueError(f"Columns not found: {missing}")
-            
-            self.strategy = strategy
-            self.df = df.copy()
-            self.numerical_columns = numerical_columns
-            logger.debug(f"OutlierDetection initialized with {strategy.__class__.__name__}")
-        except Exception as e:
-            logger.error(f"Initialization failed: {str(e)}")
-            raise
+    """
+    Context class for multivariate outlier detection.
+
+    The DataFrame is passed directly to detect_outliers() and handle_outliers()
+    so the caller can apply transformations between calls without recreating
+    the context object.
+
+    Parameters
+    ----------
+    strategy          : OutlierDetectionStrategy instance.
+    numerical_columns : Numeric columns to use for all detection calls.
+
+    Usage
+    -----
+    detector = OutlierDetection(IsolationForestStrategy(), num_cols)
+    df_out   = detector.detect_outliers(df, contamination=0.05)
+    df_clean = detector.handle_outliers(df_out, method='remove')
+
+    detector.set_strategy(LOFStrategy())
+    df_lof = detector.detect_outliers(df, n_neighbors=20)
+    """
+
+    def __init__(
+        self,
+        strategy: OutlierDetectionStrategy,
+        numerical_columns: List[str],
+    ):
+        if not isinstance(strategy, OutlierDetectionStrategy):
+            raise TypeError(
+                "strategy must be an OutlierDetectionStrategy instance."
+            )
+        if not numerical_columns or not isinstance(numerical_columns, list):
+            raise ValueError("numerical_columns must be a non-empty list.")
+
+        self.strategy          = strategy
+        self.numerical_columns = numerical_columns
+        logger.info(
+            f"OutlierDetection initialised with {type(strategy).__name__}."
+        )
 
     def set_strategy(self, strategy: OutlierDetectionStrategy) -> None:
-        """
-        Switch to a different detection strategy.
-        
-        Args:
-            strategy: OutlierDetectionStrategy instance
-            
-        Raises:
-            TypeError: If strategy is not OutlierDetectionStrategy
-        """
-        try:
-            if not isinstance(strategy, OutlierDetectionStrategy):
-                raise TypeError("Strategy must be an instance of OutlierDetectionStrategy")
-            
-            self.strategy = strategy
-            logger.debug(f"Strategy switched to: {strategy.__class__.__name__}")
-        except Exception as e:
-            logger.error(f"Strategy switch failed: {str(e)}")
-            raise
+        """Swap the active detection strategy."""
+        if not isinstance(strategy, OutlierDetectionStrategy):
+            raise TypeError(
+                "strategy must be an OutlierDetectionStrategy instance."
+            )
+        logger.info(f"Strategy switched to {type(strategy).__name__}.")
+        self.strategy = strategy
 
-    def detect_outliers(self, **kwargs) -> pd.DataFrame:
+    def detect_outliers(
+        self,
+        df: pd.DataFrame,
+        **kwargs,
+    ) -> pd.DataFrame:
         """
-        Detect outliers using the current strategy.
-        
-        Args:
-            **kwargs: Strategy-specific parameters
-            
-        Returns:
-            DataFrame with outlier detection column added
-        """
-        try:
-            return self.strategy.detect(self.df, self.numerical_columns, **kwargs)
-        except Exception as e:
-            logger.error(f"Outlier detection failed: {str(e)}")
-            raise
+        Detect outliers in df using the active strategy.
 
-    def handle_outliers(self, df: pd.DataFrame, method: str = 'remove', 
-                        outlier_column: str = None) -> pd.DataFrame:
-        """
-        Handle detected outliers using specified method.
-        
-        Args:
-            df: DataFrame with outlier column
-            method: 'remove' (delete outlier rows), 'impute' (replace with median),
-                   or 'flag' (mark but keep all rows)
-            outlier_column: Name of outlier column (binary 0/1)
-            
-        Returns:
-            Processed DataFrame
-            
-        Raises:
-            ValueError: If method invalid or outlier_column not found
-        """
-        try:
-            if outlier_column not in df.columns:
-                raise ValueError(f"Outlier column '{outlier_column}' not found in DataFrame")
-            
-            if method == 'remove':
-                logger.info(f"Removing {df[outlier_column].sum()} outlier rows")
-                result = df[df[outlier_column] == 0].copy()
-                logger.info(f"Result: {len(result)} rows after removal")
-                return result
-            
-            elif method == 'impute':
-                logger.info(f"Imputing {df[outlier_column].sum()} outlier values")
-                result = df.copy()
-                median_values = result[self.numerical_columns].median()
-                result.loc[result[outlier_column] == 1, self.numerical_columns] = median_values
-                logger.info(f"Outlier values replaced with median")
-                return result
-            
-            elif method == 'flag':
-                logger.info(f"Flagging {df[outlier_column].sum()} outliers (keeping all rows)")
-                result = df.copy()
-                result['Outlier_Flag'] = result[outlier_column]
-                return result
-            
-            else:
-                raise ValueError(f"Unknown method: {method}. Use 'remove', 'impute', or 'flag'")
-        except Exception as e:
-            logger.error(f"Handle outliers failed: {str(e)}")
-            raise
+        Parameters
+        ----------
+        df      : Input DataFrame. Never mutated.
+        **kwargs: Algorithm-specific parameters forwarded to the strategy.
 
-    def visualize_outlier_distributions(self, df: pd.DataFrame, 
-                                       outlier_column: str = None) -> None:
+        Returns
+        -------
+        pd.DataFrame : Copy of df with outlier flag column added.
         """
-        Visualize outlier distribution as bar chart.
-        
-        Args:
-            df: DataFrame with outlier column
-            outlier_column: Name of outlier column (if None, uses strategy's column)
+        logger.info(
+            f"detect_outliers: strategy={type(self.strategy).__name__}, "
+            f"shape={df.shape}."
+        )
+        return self.strategy.detect(df, self.numerical_columns, **kwargs)
+
+    def handle_outliers(
+        self,
+        df: pd.DataFrame,
+        method: str = "remove",
+        outlier_column: Optional[str] = None,
+    ) -> pd.DataFrame:
         """
-        try:
-            if outlier_column is None:
-                outlier_column = self.strategy.get_outlier_column_name()
-            
-            if outlier_column not in df.columns:
-                raise ValueError(f"Outlier column '{outlier_column}' not found")
-            
-            logger.debug(f"Visualizing distribution for {outlier_column}")
-            
-            plt.figure(figsize=(10, 6))
-            value_counts = df[outlier_column].value_counts().sort_index()
-            value_counts.plot(kind='bar', color=['lightblue', 'salmon'], edgecolor='black')
-            plt.xlabel('Outlier Class')
-            plt.ylabel('Count')
-            plt.title(f'{outlier_column} Distribution')
-            plt.xticks([0, 1], ['Normal', 'Outlier'], rotation=0)
-            plt.tight_layout()
-            plt.show()
-            
-            # Print statistics
-            outlier_count = df[outlier_column].sum()
-            normal_count = len(df) - outlier_count
-            outlier_pct = (outlier_count / len(df)) * 100
-            
-            print(f"\n{outlier_column} Statistics:")
-            print(f"  Outliers: {outlier_count} ({outlier_pct:.2f}%)")
-            print(f"  Normal:   {normal_count} ({100-outlier_pct:.2f}%)")
-            
-        except Exception as e:
-            logger.error(f"Visualization failed: {str(e)}")
-            raise
+        Handle detected outliers.
 
-    def visualize_pca_with_colors(self, df: pd.DataFrame, outlier_column: str, 
-                                  title: str) -> None:
+        Parameters
+        ----------
+        df             : DataFrame with an outlier flag column (1=outlier, 0=normal).
+        method         : 'remove' — drop outlier rows (returns fewer rows).
+                         'impute' — replace outlier values with column median.
+                         'flag'   — add 'Outlier_Flag' column, keep all rows.
+        outlier_column : Name of the binary outlier column. If None, uses the
+                         active strategy's column name.
+
+        Returns
+        -------
+        pd.DataFrame : Processed DataFrame.
         """
-        Visualize data in 2D using PCA with outliers highlighted.
-        
-        Args:
-            df: DataFrame with outlier column
-            outlier_column: Name of outlier column
-            title: Plot title
+        if outlier_column is None:
+            outlier_column = self.strategy.get_outlier_column_name()
+
+        if outlier_column not in df.columns:
+            raise ValueError(
+                f"Outlier column '{outlier_column}' not found in DataFrame. "
+                "Run detect_outliers() first."
+            )
+
+        n_outliers = int(df[outlier_column].sum())
+        logger.info(
+            f"handle_outliers: method='{method}', "
+            f"outliers={n_outliers}, column='{outlier_column}'."
+        )
+
+        if method == "remove":
+            result = df[df[outlier_column] == 0].copy()
+            logger.info(
+                f"Removed {n_outliers} rows. "
+                f"Remaining: {len(result)} rows."
+            )
+            return result
+
+        elif method == "impute":
+            result = df.copy()
+            # Replace each column's outlier values with that column's median
+            # computed on non-outlier rows (avoids including outliers in median)
+            non_outlier_mask = result[outlier_column] == 0
+            for col in self.numerical_columns:
+                col_median = result.loc[non_outlier_mask, col].median()
+                result.loc[result[outlier_column] == 1, col] = col_median
+            logger.info(
+                f"Imputed {n_outliers} outlier rows with "
+                "per-column non-outlier medians."
+            )
+            return result
+
+        elif method == "flag":
+            result = df.copy()
+            result["Outlier_Flag"] = result[outlier_column]
+            logger.info(
+                f"Flagged {n_outliers} outliers. "
+                "All rows retained with 'Outlier_Flag' column."
+            )
+            return result
+
+        else:
+            raise ValueError(
+                f"Unknown method '{method}'. "
+                "Choose from: 'remove', 'impute', 'flag'."
+            )
+
+    # ------------------------------------------------------------------
+    # Visualisations
+    # ------------------------------------------------------------------
+
+    def visualize_outlier_distributions(
+        self,
+        df: pd.DataFrame,
+        outlier_column: Optional[str] = None,
+    ) -> None:
         """
-        try:
-            if outlier_column not in df.columns:
-                raise ValueError(f"Outlier column '{outlier_column}' not found")
-            
-            logger.debug(f"Creating PCA visualization: {title}")
-            
-            pca = PCA(n_components=2)
-            pca_result = pca.fit_transform(df[self.numerical_columns])
-            
-            colors = df[outlier_column].apply(lambda x: 'red' if x == 1 else 'blue')
-            
-            plt.figure(figsize=(8, 8))
-            plt.scatter(pca_result[:, 0], pca_result[:, 1], c=colors, s=30, alpha=0.6, edgecolors='black', linewidth=0.5)
-            plt.title(title)
-            plt.xlabel(f'PCA 1 ({pca.explained_variance_ratio_[0]:.1%})')
-            plt.ylabel(f'PCA 2 ({pca.explained_variance_ratio_[1]:.1%})')
-            plt.legend(handles=[
-                plt.Line2D([0], [0], marker='o', color='w', markerfacecolor='blue', 
-                          markersize=10, label='Normal'),
-                plt.Line2D([0], [0], marker='o', color='w', markerfacecolor='red', 
-                          markersize=10, label='Outlier')
-            ])
-            plt.tight_layout()
-            plt.show()
-            
-        except Exception as e:
-            logger.error(f"PCA visualization failed: {str(e)}")
-            raise
-
-    def visualize_tsne_with_colors(self, df: pd.DataFrame, outlier_column: str, 
-                                   title: str, random_state: int = 42) -> None:
+        Bar chart showing normal vs outlier counts for a given outlier column.
         """
-        Visualize data in 2D using t-SNE with outliers highlighted.
-        
-        Args:
-            df: DataFrame with outlier column
-            outlier_column: Name of outlier column
-            title: Plot title
-            random_state: Random state for t-SNE reproducibility
+        if outlier_column is None:
+            outlier_column = self.strategy.get_outlier_column_name()
+
+        if outlier_column not in df.columns:
+            raise ValueError(f"Column '{outlier_column}' not found in DataFrame.")
+
+        n_outliers = int(df[outlier_column].sum())
+        n_normal   = len(df) - n_outliers
+        pct        = n_outliers / len(df) * 100
+
+        fig, ax = plt.subplots(figsize=(7, 5))
+        ax.bar(
+            ["Normal", "Outlier"],
+            [n_normal, n_outliers],
+            color=["steelblue", "salmon"],
+            edgecolor="white",
+        )
+        ax.set_xlabel("Class")
+        ax.set_ylabel("Count")
+        ax.set_title(
+            f"{outlier_column} Distribution\n"
+            f"Outliers: {n_outliers} ({pct:.2f}%) | Normal: {n_normal}"
+        )
+        ax.grid(axis="y", alpha=0.3)
+        for bar, val in zip(ax.patches, [n_normal, n_outliers]):
+            ax.text(
+                bar.get_x() + bar.get_width() / 2,
+                bar.get_height() + max(n_normal, n_outliers) * 0.01,
+                str(val), ha="center", fontsize=10,
+            )
+        plt.tight_layout()
+        plt.show()
+
+        print(f"\n{outlier_column} Statistics:")
+        print(f"  Outliers : {n_outliers} ({pct:.2f}%)")
+        print(f"  Normal   : {n_normal} ({100 - pct:.2f}%)")
+
+    def visualize_pca_with_colors(
+        self,
+        df: pd.DataFrame,
+        outlier_column: str,
+        title: str = "PCA — Outlier Detection",
+    ) -> None:
         """
-        try:
-            if outlier_column not in df.columns:
-                raise ValueError(f"Outlier column '{outlier_column}' not found")
-            
-            logger.debug(f"Creating t-SNE visualization: {title}")
-            
-            tsne = TSNE(n_components=2, random_state=random_state, verbose=0)
-            tsne_result = tsne.fit_transform(df[self.numerical_columns])
-            
-            plt.figure(figsize=(8, 8))
-            
-            # Plot normal points
-            mask_normal = df[outlier_column] == 0
-            plt.scatter(tsne_result[mask_normal, 0], tsne_result[mask_normal, 1],
-                       c='blue', label='Normal', s=30, alpha=0.6, edgecolors='black', linewidth=0.5)
-            
-            # Plot outlier points
-            mask_outlier = df[outlier_column] == 1
-            plt.scatter(tsne_result[mask_outlier, 0], tsne_result[mask_outlier, 1],
-                       c='red', label='Outlier', s=30, alpha=0.6, edgecolors='black', linewidth=0.5)
-            
-            plt.title(title)
-            plt.xlabel('t-SNE Dimension 1')
-            plt.ylabel('t-SNE Dimension 2')
-            plt.legend(loc='upper right')
-            plt.grid(True, alpha=0.3)
-            plt.tight_layout()
-            plt.show()
-            
-        except Exception as e:
-            logger.error(f"t-SNE visualization failed: {str(e)}")
-            raise
+        2-D PCA scatter plot with outliers highlighted in red.
+        """
+        if outlier_column not in df.columns:
+            raise ValueError(f"Column '{outlier_column}' not found.")
+
+        pca        = PCA(n_components=2)
+        pca_result = pca.fit_transform(df[self.numerical_columns])
+
+        mask_normal  = df[outlier_column] == 0
+        mask_outlier = df[outlier_column] == 1
+
+        fig, ax = plt.subplots(figsize=(8, 7))
+        ax.scatter(
+            pca_result[mask_normal, 0], pca_result[mask_normal, 1],
+            c="steelblue", s=30, alpha=0.6, label="Normal",
+            edgecolors="white", linewidths=0.4,
+        )
+        ax.scatter(
+            pca_result[mask_outlier, 0], pca_result[mask_outlier, 1],
+            c="salmon", s=50, alpha=0.8, label="Outlier",
+            edgecolors="white", linewidths=0.4,
+        )
+        ax.set_title(title)
+        ax.set_xlabel(
+            f"PC1 ({pca.explained_variance_ratio_[0]:.1%} variance)"
+        )
+        ax.set_ylabel(
+            f"PC2 ({pca.explained_variance_ratio_[1]:.1%} variance)"
+        )
+        ax.legend()
+        ax.grid(True, alpha=0.3)
+        plt.tight_layout()
+        plt.show()
+
+    def visualize_tsne_with_colors(
+        self,
+        df: pd.DataFrame,
+        outlier_column: str,
+        title: str = "t-SNE — Outlier Detection",
+        random_state: int = 42,
+    ) -> None:
+        """
+        2-D t-SNE scatter plot with outliers highlighted in red.
+        Note: t-SNE is slow on large datasets (> 5 000 rows).
+        """
+        if outlier_column not in df.columns:
+            raise ValueError(f"Column '{outlier_column}' not found.")
+
+        logger.info(
+            f"t-SNE: fitting on {len(df)} samples — this may take a moment."
+        )
+        tsne        = TSNE(n_components=2, random_state=random_state, verbose=0)
+        tsne_result = tsne.fit_transform(df[self.numerical_columns])
+
+        mask_normal  = df[outlier_column] == 0
+        mask_outlier = df[outlier_column] == 1
+
+        fig, ax = plt.subplots(figsize=(8, 7))
+        ax.scatter(
+            tsne_result[mask_normal, 0], tsne_result[mask_normal, 1],
+            c="steelblue", s=30, alpha=0.6, label="Normal",
+            edgecolors="white", linewidths=0.4,
+        )
+        ax.scatter(
+            tsne_result[mask_outlier, 0], tsne_result[mask_outlier, 1],
+            c="salmon", s=50, alpha=0.8, label="Outlier",
+            edgecolors="white", linewidths=0.4,
+        )
+        ax.set_title(title)
+        ax.set_xlabel("t-SNE Dimension 1")
+        ax.set_ylabel("t-SNE Dimension 2")
+        ax.legend()
+        ax.grid(True, alpha=0.3)
+        plt.tight_layout()
+        plt.show()
 
 
-
-
+# ---------------------------------------------------------------------------
+# Example usage
+# ---------------------------------------------------------------------------
 if __name__ == "__main__":
-    # Configure logging for demo
-    logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
-    
-    # Example: Using iris dataset for demonstrations
+    """
     from sklearn.datasets import load_iris
     from sklearn.preprocessing import StandardScaler
-    
+    import pandas as pd
+
     iris = load_iris()
-    df = pd.DataFrame(iris.data, columns=iris.feature_names)
-    df['species'] = pd.Categorical.from_codes(iris.target, iris.target_names)
-    
-    # Select numeric columns
-    numerical_columns = iris.feature_names.tolist()
-    
-    print("\n" + "="*60)
-    print("OUTLIER DETECTION DEMONSTRATIONS")
-    print("="*60)
-    
-    # Example 1: One-Class SVM Detection
-    print("\nExample 1: One-Class SVM Detection")
-    print("-" * 60)
-    svm_strategy = OneClassSVMStrategy()
-    detector_svm = OutlierDetection(svm_strategy, df, numerical_columns)
-    df_svm = detector_svm.detect_outliers(nu=0.05, kernel='rbf')
-    print(f"Result: {df_svm['Outlier_SVM'].sum()} outliers detected")
-    detector_svm.visualize_outlier_distributions(df_svm)
-    
-    # Example 2: KNN Detection
-    print("\nExample 2: K-Nearest Neighbors Detection")
-    print("-" * 60)
-    knn_strategy = KNNStrategy()
-    detector_knn = OutlierDetection(knn_strategy, df, numerical_columns)
-    df_knn = detector_knn.detect_outliers(n_neighbors=5, percentile=95)
-    print(f"Result: {df_knn['Outlier_KNN'].sum()} outliers detected")
-    detector_knn.visualize_outlier_distributions(df_knn)
-    detector_knn.visualize_pca_with_colors(df_knn, 'Outlier_KNN', 'PCA - KNN Outlier Detection')
-    
-    # Example 3: Isolation Forest Detection
-    print("\nExample 3: Isolation Forest Detection")
-    print("-" * 60)
-    iso_strategy = IsolationForestStrategy()
-    detector_iso = OutlierDetection(iso_strategy, df, numerical_columns)
-    df_iso = detector_iso.detect_outliers(contamination=0.05, n_estimators=100)
-    print(f"Result: {df_iso['Outlier_IF'].sum()} outliers detected")
-    detector_iso.visualize_outlier_distributions(df_iso)
-    detector_iso.visualize_pca_with_colors(df_iso, 'Outlier_IF', 'PCA - Isolation Forest Detection')
-    
-    # Example 4: LOF Detection
-    print("\nExample 4: Local Outlier Factor Detection")
-    print("-" * 60)
-    lof_strategy = LOFStrategy()
-    detector_lof = OutlierDetection(lof_strategy, df, numerical_columns)
-    df_lof = detector_lof.detect_outliers(n_neighbors=20)
-    print(f"Result: {df_lof['Outlier_LOF'].sum()} outliers detected")
-    detector_lof.visualize_outlier_distributions(df_lof)
-    detector_lof.visualize_tsne_with_colors(df_lof, 'Outlier_LOF', 't-SNE - LOF Detection')
-    
-    # Example 5: DBSCAN Detection (with standardized data)
-    print("\nExample 5: DBSCAN Detection (Standardized Data)")
-    print("-" * 60)
-    scaler = StandardScaler()
-    df_scaled = df.copy()
-    df_scaled[numerical_columns] = scaler.fit_transform(df[numerical_columns])
-    
-    dbscan_strategy = DBSCANStrategy()
-    detector_dbscan = OutlierDetection(dbscan_strategy, df_scaled, numerical_columns)
-    df_dbscan = detector_dbscan.detect_outliers(eps=0.5, min_samples=5)
-    print(f"Result: {df_dbscan['Outlier_DBSCAN'].sum()} outliers detected")
-    detector_dbscan.visualize_outlier_distributions(df_dbscan)
-    
-    # Example 6: Handling Outliers
-    print("\nExample 6: Outlier Handling Methods")
-    print("-" * 60)
-    print(f"Original dataset: {len(df_svm)} rows")
-    
-    # Remove method
-    df_removed = detector_svm.handle_outliers(df_svm, method='remove', outlier_column='Outlier_SVM')
-    print(f"After removal: {len(df_removed)} rows")
-    
-    # Impute method
-    df_imputed = detector_svm.handle_outliers(df_svm, method='impute', outlier_column='Outlier_SVM')
-    print(f"After imputation: {len(df_imputed)} rows (same structure)")
-    
-    # Flag method
-    df_flagged = detector_svm.handle_outliers(df_svm, method='flag', outlier_column='Outlier_SVM')
-    print(f"After flagging: {len(df_flagged)} rows with Outlier_Flag column")
-    
-    print("\n" + "="*60)
-    print("DEMONSTRATIONS COMPLETE")
-    print("="*60)               
+    df   = pd.DataFrame(iris.data, columns=iris.feature_names)
+    num_cols = iris.feature_names
+
+    detector = OutlierDetection(IsolationForestStrategy(), num_cols)
+
+    # Detect
+    df_out = detector.detect_outliers(df, contamination=0.05, random_state=42)
+    detector.visualize_outlier_distributions(df_out)
+    detector.visualize_pca_with_colors(df_out, "Outlier_IF", "PCA — Isolation Forest")
+
+    # Handle
+    df_clean = detector.handle_outliers(df_out, method='remove')
+    print(f"Rows after removal: {len(df_clean)}")
+
+    # Swap strategy
+    detector.set_strategy(LOFStrategy())
+    df_lof = detector.detect_outliers(df, n_neighbors=20)
+    detector.visualize_tsne_with_colors(df_lof, "Outlier_LOF", "t-SNE — LOF")
+    """
+    pass

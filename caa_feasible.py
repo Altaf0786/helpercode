@@ -1,293 +1,321 @@
+import logging
+from abc import ABC, abstractmethod
+from typing import List, Optional, Tuple
+
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
 from scipy.stats import ks_2samp
 
-def filter_columns_by_missing_values(df, threshold=6):
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def filter_columns_by_missing_values(
+    df: pd.DataFrame, threshold: float = 6.0
+) -> pd.Index:
     """
-    Filter columns with missing values between 0% and a given threshold.
-    
-    Args:
-    df (pd.DataFrame): DataFrame to be analyzed.
-    threshold (float): Percentage threshold for missing values.
-    
-    Returns:
-    list: Columns with missing values between 0% and threshold.
+    Return columns whose missing-value percentage is in the range (0, threshold).
+
+    Parameters
+    ----------
+    df        : Input DataFrame.
+    threshold : Upper bound (exclusive) for missing percentage. Default 6 %.
+
+    Returns
+    -------
+    pd.Index of qualifying column names.
     """
-    missing_percentage = df.isnull().mean() * 100
-    filtered_columns = missing_percentage[(missing_percentage > 0) & (missing_percentage < threshold)].index
-    return filtered_columns
+    missing_pct = df.isnull().mean() * 100
+    return missing_pct[(missing_pct > 0) & (missing_pct < threshold)].index
 
-def plot_density_comparison(df, df_cca, column_name):
+
+# ---------------------------------------------------------------------------
+# Abstract Base Class
+# ---------------------------------------------------------------------------
+
+class DistributionComparisonStrategy(ABC):
     """
-    Plot density comparison of a column before and after CCA.
-    
-    Args:
-    df (pd.DataFrame): Original DataFrame
-    df_cca (pd.DataFrame): DataFrame after Complete Case Analysis
-    column_name (str): The column name to plot
+    Interface for distribution comparison strategies.
+
+    Every concrete strategy must implement compare(), which analyses one column
+    before and after Complete Case Analysis (CCA).
     """
-    plt.figure(figsize=(12, 6))
-    ax = plt.gca()
-    
-    # Plot density for original data
-    df[column_name].dropna().plot.density(color='red', label='Before CCA', ax=ax)
-    
-    # Plot density for data after CCA
-    df_cca[column_name].plot.density(color='green', label='After CCA', ax=ax)
-    
-    plt.title(f'Density Plot Comparison for {column_name}')
-    plt.xlabel(column_name)
-    plt.ylabel('Density')
-    plt.legend()
-    plt.grid(True)  # Add grid for better readability
-    plt.show()
 
-def compare_and_decide(df, df_cca, column_name, significance_level=0.05):
-    """
-    Compare the distribution of a column before and after CCA using KS test.
-    If the distributions are different, suggest alternative actions.
-    
-    Args:
-    df (pd.DataFrame): Original DataFrame.
-    df_cca (pd.DataFrame): DataFrame after CCA.
-    column_name (str): Column to compare.
-    significance_level (float): Significance level for the KS test.
-    
-    Returns:
-    None
-    """
-    # Remove missing values for the original column
-    original_data = df[column_name].dropna()
-    cca_data = df_cca[column_name]
+    @abstractmethod
+    def compare(
+        self,
+        df: pd.DataFrame,
+        df_cca: pd.DataFrame,
+        column_name: str,
+        **kwargs,
+    ) -> None:
+        """Compare the distribution of column_name before and after CCA."""
+        pass
 
-    # Apply Kolmogorov-Smirnov test
-    statistic, p_value = ks_2samp(original_data, cca_data)
 
-    print(f"KS Statistic for {column_name}: {statistic:.4f}, P-Value: {p_value:.4f}")
-    
-    # If-else logic based on the p-value
-    if p_value > significance_level:
-        print(f"\nThe distributions before and after CCA for '{column_name}' are similar (p > {significance_level}).")
-        print("Proceed with Complete Case Analysis (CCA).\n")
-        # Plot distribution comparison
-        plot_density_comparison(df, df_cca, column_name)
-    else:
-        print(f"\nThe distributions before and after CCA for '{column_name}' are significantly different (p <= {significance_level}).")
-        print("Consider alternative methods such as data imputation or other approaches instead of CCA.\n")
-        # Suggest alternatives (e.g., imputation)
-        print("Suggested alternatives: Mean/Median Imputation, KNN Imputation, etc.")
+# ---------------------------------------------------------------------------
+# Numerical Strategy — KS test + histogram + KDE
+# ---------------------------------------------------------------------------
 
-def compare_distributions(df, df_cca, numerical_cols, categorical_cols):
-    """
-    Compare distributions of numerical and categorical columns before and after CCA.
-    
-    Args:
-    df (pd.DataFrame): Original DataFrame
-    df_cca (pd.DataFrame): DataFrame after Complete Case Analysis
-    numerical_cols (list): List of numerical columns
-    categorical_cols (list): List of categorical columns
-    """
-    # Numerical Columns Comparison
-    print("\n--- Numerical Columns Comparison ---")
-    for col in numerical_cols:
-        print(f"\nNumerical Column: {col}")
-
-        # Mean before and after CCA
-        mean_before = df[col].mean()
-        mean_after = df_cca[col].mean()
-        print(f"Mean Before CCA: {mean_before:.2f}, Mean After CCA: {mean_after:.2f}")
-
-        # Apply KS Test and make decision
-        compare_and_decide(df, df_cca, col)
-
-    # Categorical Columns Comparison
-    print("\n--- Categorical Columns Comparison ---")
-    for col in categorical_cols:
-        print(f"\nCategorical Column: {col}")
-
-        # Percentage comparison
-        temp = pd.concat([
-            df[col].value_counts(normalize=True),
-            df_cca[col].value_counts(normalize=True)
-        ], axis=1).fillna(0)
-        temp.columns = ['Original', 'CCA']
-        temp = (temp * 100).round(2)  # Convert to percentage
-        print(f"\nPercentage distribution for {col} before and after CCA:")
-        print(temp)
-
-def main(df):
-    # Filter columns with missing values between 0% and 5%
-    filtered_columns = filter_columns_by_missing_values(df)
-    
-    # If no columns meet the criteria, notify and exit
-    if filtered_columns.empty:
-        print("No columns with missing values between 0% and 5% found.")
-        return
-
-    # Drop rows with missing values in filtered columns
-    df_cca = df[filtered_columns].dropna()
-
-    # Identify numerical and categorical columns
-    numerical_cols = df[filtered_columns].select_dtypes(include=['number']).columns
-    categorical_cols = df[filtered_columns].select_dtypes(include=['object', 'category']).columns
-
-    # If no columns are found, notify and exit
-    if numerical_cols.empty and categorical_cols.empty:
-        print("No numerical or categorical columns to compare after filtering.")
-        return
-
-    # Compare distributions column-wise
-    compare_distributions(df, df_cca, numerical_cols, categorical_cols)
-
-    # Print the shape of DataFrames
-    print("Before CCA:", df.shape)
-    print("After CCA:", df_cca.shape)
-
-# Example usage with a DataFrame
-if __name__ == "__main__":
-    # Load your dataset
-    df = pd.read_csv('/content/data_science_job.csv')
-    print("Dataset Analysis:")
-    main(df)
-import numpy as np
-import pandas as pd
-import matplotlib.pyplot as plt
-from scipy.stats import ks_2samp
-
-# Base class for strategy
-class DistributionComparisonStrategy:
-    """Interface for distribution comparison strategies."""
-    def compare(self, df, df_cca, column_name):
-        raise NotImplementedError("This method should be overridden in subclasses.")
-
-# Concrete strategy for comparing numerical distributions using the KS test
 class KSComparisonStrategy(DistributionComparisonStrategy):
-    """Concrete strategy for comparing distributions using the KS test."""
-    
-    def compare(self, df, df_cca, column_name, significance_level=0.05):
-        original_data = df[column_name].dropna()
-        cca_data = df_cca[column_name]
-        
-        # Apply Kolmogorov-Smirnov test
-        statistic, p_value = ks_2samp(original_data, cca_data)
-        print(f"KS Statistic for {column_name}: {statistic:.4f}, P-Value: {p_value:.4f}")
+    """
+    Compare numerical distributions using the Kolmogorov-Smirnov test.
 
-        if p_value > significance_level:
-            print(f"\nThe distributions before and after CCA for '{column_name}' are similar (p > {significance_level}).")
-            print("Proceed with Complete Case Analysis (CCA).\n")
+    Plots both a histogram and a KDE overlay so the shift (if any) is visible.
+
+    Parameters
+    ----------
+    significance_level : Alpha for the KS test (default 0.05).
+    """
+
+    def __init__(self, significance_level: float = 0.05):
+        self.significance_level = significance_level
+
+    def compare(
+        self,
+        df: pd.DataFrame,
+        df_cca: pd.DataFrame,
+        column_name: str,
+        **kwargs,
+    ) -> None:
+        original = df[column_name].dropna()
+        after_cca = df_cca[column_name].dropna()
+
+        # --- summary stats ---------------------------------------------------
+        logging.info(f"KSComparisonStrategy: comparing '{column_name}'.")
+        mean_before = original.mean()
+        mean_after  = after_cca.mean()
+        print(f"  Mean  — Before CCA: {mean_before:.4f}  |  After CCA: {mean_after:.4f}")
+
+        # --- KS test ---------------------------------------------------------
+        statistic, p_value = ks_2samp(original, after_cca)
+        print(f"  KS Statistic: {statistic:.4f}  |  P-Value: {p_value:.4f}")
+
+        if p_value > self.significance_level:
+            print(
+                f"  [OK] Distributions are similar (p > {self.significance_level}). "
+                "CCA is appropriate for this column."
+            )
         else:
-            print(f"\nThe distributions before and after CCA for '{column_name}' are significantly different (p <= {significance_level}).")
-            print("Consider alternative methods such as data imputation or other approaches instead of CCA.\n")
+            print(
+                f"  [WARN] Distributions differ significantly "
+                f"(p <= {self.significance_level}). "
+                "Consider imputation instead of CCA for this column."
+            )
+            print("  Suggested alternatives: Mean/Median imputation, KNN imputation, MICE.")
 
-        # Plot histogram and KDE comparison
-        self.plot_histogram(df, df_cca, column_name)
-        self.plot_kde(df, df_cca, column_name)
+        # --- plots -----------------------------------------------------------
+        self._plot_histogram(original, after_cca, column_name)
+        self._plot_kde(original, after_cca, column_name)
 
-    def plot_histogram(self, df, df_cca, column_name):
-        """Plot histogram comparison of a column before and after CCA."""
-        plt.figure(figsize=(12, 6))
-        ax = plt.gca()
-        
-        # Original data (before CCA)
-        df[column_name].dropna().hist(bins=50, ax=ax, density=True, color='red', alpha=0.6, label='Before CCA')
-        
-        # Data after CCA
-        df_cca[column_name].hist(bins=50, ax=ax, density=True, color='green', alpha=0.6, label='After CCA')
-        
-        plt.title(f'Histogram Comparison for {column_name} (Before and After CCA)')
-        plt.xlabel(column_name)
-        plt.ylabel('Density')
-        plt.legend()
-        plt.grid(True)
+    # ------------------------------------------------------------------
+    def _plot_histogram(
+        self,
+        original: pd.Series,
+        after_cca: pd.Series,
+        column_name: str,
+    ) -> None:
+        """Overlay histogram of original vs post-CCA data."""
+        fig, ax = plt.subplots(figsize=(10, 5))
+        original.hist(
+            bins=50, ax=ax, density=True,
+            color="tomato", alpha=0.6, label="Before CCA",
+        )
+        after_cca.hist(
+            bins=50, ax=ax, density=True,
+            color="seagreen", alpha=0.6, label="After CCA",
+        )
+        ax.set_title(f"Histogram Comparison: {column_name}")
+        ax.set_xlabel(column_name)
+        ax.set_ylabel("Density")
+        ax.legend()
+        ax.grid(True, linestyle="--", alpha=0.5)
+        plt.tight_layout()
         plt.show()
 
-    def plot_kde(self, df, df_cca, column_name):
-        """Plot KDE comparison of a column before and after CCA."""
-        plt.figure(figsize=(12, 6))
-        ax = plt.gca()
-        
-        # Original data (before CCA)
-        df[column_name].dropna().plot.density(color='red', ax=ax, label='Before CCA')
-        
-        # Data after CCA
-        df_cca[column_name].plot.density(color='green', ax=ax, label='After CCA')
-        
-        plt.title(f'KDE Plot Comparison for {column_name} (Before and After CCA)')
-        plt.xlabel(column_name)
-        plt.ylabel('Density')
-        plt.legend()
-        plt.grid(True)
+    def _plot_kde(
+        self,
+        original: pd.Series,
+        after_cca: pd.Series,
+        column_name: str,
+    ) -> None:
+        """Overlay KDE of original vs post-CCA data."""
+        fig, ax = plt.subplots(figsize=(10, 5))
+        original.plot.density(ax=ax, color="tomato", label="Before CCA")
+        after_cca.plot.density(ax=ax, color="seagreen", label="After CCA")
+        ax.set_title(f"KDE Comparison: {column_name}")
+        ax.set_xlabel(column_name)
+        ax.set_ylabel("Density")
+        ax.legend()
+        ax.grid(True, linestyle="--", alpha=0.5)
+        plt.tight_layout()
         plt.show()
 
-# Concrete strategy for comparing categorical distributions by percentage
+
+# ---------------------------------------------------------------------------
+# Categorical Strategy — percentage distribution table
+# ---------------------------------------------------------------------------
+
 class PercentageComparisonStrategy(DistributionComparisonStrategy):
-    """Concrete strategy for comparing categorical distributions by percentage."""
-    
-    def compare(self, df, df_cca, column_name):
-        temp = pd.concat([
-            df[column_name].value_counts(normalize=True),
-            df_cca[column_name].value_counts(normalize=True)
-        ], axis=1).fillna(0)
-        temp.columns = ['Original', 'CCA']
-        temp = (temp * 100).round(2)  # Convert to percentage
-        print(f"\nPercentage distribution for {column_name} before and after CCA:")
-        print(temp)
+    """
+    Compare categorical distributions by showing percentage breakdown
+    before and after CCA side-by-side.
+    """
 
-# Function to filter columns with missing values between 0% and threshold
-def filter_columns_by_missing_values(df, threshold=6):
-    """Filter columns with missing values between 0% and a given threshold."""
-    missing_percentage = df.isnull().mean() * 100
-    filtered_columns = missing_percentage[(missing_percentage > 0) & (missing_percentage < threshold)].index
-    return filtered_columns
+    def compare(
+        self,
+        df: pd.DataFrame,
+        df_cca: pd.DataFrame,
+        column_name: str,
+        **kwargs,
+    ) -> None:
+        logging.info(f"PercentageComparisonStrategy: comparing '{column_name}'.")
 
-# Compare distributions of numerical and categorical columns
-def compare_distributions(df, df_cca, numerical_cols, categorical_cols):
-    """Compare distributions of numerical and categorical columns before and after CCA."""
-    
-    # Numerical Columns Comparison
-    print("\n--- Numerical Columns Comparison ---")
-    ks_strategy = KSComparisonStrategy()
-    for col in numerical_cols:
-        print(f"\nNumerical Column: {col}")
-        mean_before = df[col].mean()
-        mean_after = df_cca[col].mean()
-        print(f"Mean Before CCA: {mean_before:.2f}, Mean After CCA: {mean_after:.2f}")
-        ks_strategy.compare(df, df_cca, col)
+        before = df[column_name].value_counts(normalize=True)
+        after  = df_cca[column_name].value_counts(normalize=True)
 
-    # Categorical Columns Comparison
-    print("\n--- Categorical Columns Comparison ---")
-    percentage_strategy = PercentageComparisonStrategy()
-    for col in categorical_cols:
-        print(f"\nCategorical Column: {col}")
-        percentage_strategy.compare(df, df_cca, col)
+        table = (
+            pd.concat([before, after], axis=1)
+            .fillna(0)
+            .rename(columns={0: "Before CCA (%)", 1: "After CCA (%)"})
+            .mul(100)
+            .round(2)
+        )
+        # Explicit column rename in case concat uses series names
+        table.columns = ["Before CCA (%)", "After CCA (%)"]
+        table["Diff (pp)"] = (table["After CCA (%)"] - table["Before CCA (%)"]).round(2)
 
-# Main function to run the analysis
-def main(df):
-    # Filter columns with missing values between 0% and 6%
-    filtered_columns = filter_columns_by_missing_values(df)
+        print(f"\n  Percentage distribution for '{column_name}':")
+        print(table.to_string())
 
-    if filtered_columns.empty:
-        print("No columns with missing values between 0% and 6% found.")
-        return
 
-    df_cca = df[filtered_columns].dropna()
-    numerical_cols = df[filtered_columns].select_dtypes(include=['number']).columns
-    categorical_cols = df[filtered_columns].select_dtypes(include=['object', 'category']).columns
+# ---------------------------------------------------------------------------
+# Core comparison orchestration
+# ---------------------------------------------------------------------------
 
-    if numerical_cols.empty and categorical_cols.empty:
+def compare_distributions(
+    df: pd.DataFrame,
+    df_cca: pd.DataFrame,
+    numerical_cols: List[str],
+    categorical_cols: List[str],
+    significance_level: float = 0.05,
+) -> None:
+    """
+    Run KS comparisons for numerical columns and percentage comparisons
+    for categorical columns.
+
+    Parameters
+    ----------
+    df                : Original DataFrame (with missing values).
+    df_cca            : DataFrame after Complete Case Analysis.
+    numerical_cols    : Numerical column names to compare.
+    categorical_cols  : Categorical column names to compare.
+    significance_level: Alpha for the KS test.
+    """
+    ks_strategy  = KSComparisonStrategy(significance_level=significance_level)
+    pct_strategy = PercentageComparisonStrategy()
+
+    if numerical_cols:
+        print("\n" + "=" * 50)
+        print("  NUMERICAL COLUMNS COMPARISON")
+        print("=" * 50)
+        for col in numerical_cols:
+            print(f"\n--- {col} ---")
+            ks_strategy.compare(df, df_cca, col)
+
+    if categorical_cols:
+        print("\n" + "=" * 50)
+        print("  CATEGORICAL COLUMNS COMPARISON")
+        print("=" * 50)
+        for col in categorical_cols:
+            print(f"\n--- {col} ---")
+            pct_strategy.compare(df, df_cca, col)
+
+
+# ---------------------------------------------------------------------------
+# Main entry point
+# ---------------------------------------------------------------------------
+
+def main(
+    df: pd.DataFrame,
+    threshold: float = 6.0,
+    significance_level: float = 0.05,
+) -> Optional[pd.DataFrame]:
+    """
+    Run Complete Case Analysis feasibility check on df.
+
+    1. Identifies columns with 0 < missing% < threshold.
+    2. Applies CCA (drops rows that are missing in ANY of those columns).
+    3. Compares distributions before/after using KS test (numerical) and
+       percentage tables (categorical).
+    4. Reports shape change.
+
+    Parameters
+    ----------
+    df                : Input DataFrame.
+    threshold         : Max missing% to consider a column (default 6 %).
+    significance_level: Alpha for the KS test (default 0.05).
+
+    Returns
+    -------
+    df_cca (pd.DataFrame) — the CCA-filtered full DataFrame, or None if
+    no qualifying columns were found.
+    """
+    logging.info("CCA feasibility check started.")
+
+    # Step 1 — find qualifying columns
+    filtered_cols = filter_columns_by_missing_values(df, threshold=threshold)
+
+    if filtered_cols.empty:
+        print(f"No columns with missing values in range (0%, {threshold}%) found.")
+        logging.warning("CCA: no qualifying columns found.")
+        return None
+
+    logging.info(f"Qualifying columns: {filtered_cols.tolist()}")
+
+    # Step 2 — CCA on the FULL DataFrame (drop rows missing in filtered cols)
+    # NOTE: df_cca retains ALL columns, not just the filtered subset.
+    df_cca = df.dropna(subset=filtered_cols)
+
+    # Step 3 — split into numerical / categorical among filtered cols
+    numerical_cols   = df[filtered_cols].select_dtypes(include="number").columns.tolist()
+    categorical_cols = df[filtered_cols].select_dtypes(include=["object", "category"]).columns.tolist()
+
+    if not numerical_cols and not categorical_cols:
         print("No numerical or categorical columns to compare after filtering.")
-        return
+        return df_cca
 
-    compare_distributions(df, df_cca, numerical_cols, categorical_cols)
-    print("Before CCA:", df.shape)
-    print("After CCA:", df_cca.shape)
+    # Step 4 — compare distributions
+    compare_distributions(
+        df, df_cca,
+        numerical_cols, categorical_cols,
+        significance_level=significance_level,
+    )
 
-# Example to apply the strategy context on the Diabetes dataset
+    # Step 5 — shape report
+    rows_removed = df.shape[0] - df_cca.shape[0]
+    pct_removed  = rows_removed / df.shape[0] * 100
+    print(f"\nShape — Before CCA: {df.shape}  |  After CCA: {df_cca.shape}")
+    print(f"Rows removed: {rows_removed} ({pct_removed:.2f}%)")
+    logging.info(f"CCA complete. Rows removed: {rows_removed} ({pct_removed:.2f}%).")
+
+    return df_cca
+
+
+# ---------------------------------------------------------------------------
+# Example usage
+# ---------------------------------------------------------------------------
 if __name__ == "__main__":
-    # Load the diabetes datasdiabetes.csv')et (replace with your dataset path or URL)
-    '''df = pd.read_csv('/content/data_science_job.csv')
-    print("Dataset Analysis:")
-    main(df)'''
+    """
+    import pandas as pd
+    df = pd.read_csv("your_dataset.csv")
+    df_cca = main(df, threshold=6.0, significance_level=0.05)
+    """
     pass
-

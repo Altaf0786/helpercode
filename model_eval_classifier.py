@@ -157,14 +157,33 @@ class ComprehensiveClassificationEvaluationStrategy(ClassificationEvaluationStra
             # Advanced metrics (only if probabilities available)
             try:
                 y_pred_proba = model.predict_proba(X_test)
-                roc_auc = roc_auc_score(y_test, y_pred_proba, multi_class="ovr", average=self.average)
-                avg_precision = average_precision_score(y_test, y_pred_proba[:, 1] if y_pred_proba.shape[1] == 2 else y_pred_proba[:, 1], average=self.average) if y_pred_proba.shape[1] == 2 else np.nan
+                n_classes = y_pred_proba.shape[1]
+
+                roc_auc = roc_auc_score(
+                    y_test, y_pred_proba,
+                    multi_class="ovr", average=self.average,
+                )
+
+                if n_classes == 2:
+                    # Binary — average_precision_score needs 1-D probability
+                    avg_precision = average_precision_score(
+                        y_test, y_pred_proba[:, 1]
+                    )
+                else:
+                    # Multiclass — compute macro-average of per-class AP
+                    from sklearn.preprocessing import label_binarize
+                    classes = np.unique(y_test)
+                    y_bin   = label_binarize(y_test, classes=classes)
+                    avg_precision = average_precision_score(
+                        y_bin, y_pred_proba, average=self.average
+                    )
+
                 logloss = log_loss(y_test, y_pred_proba)
             except (AttributeError, ValueError) as e:
                 logger.warning(f"Could not calculate probability-based metrics: {e}")
-                roc_auc = np.nan
+                roc_auc       = np.nan
                 avg_precision = np.nan
-                logloss = np.nan
+                logloss       = np.nan
 
             # Generate classification report
             class_report = classification_report(y_test, y_pred, output_dict=False)
@@ -265,6 +284,7 @@ class ConfusionMatrixEvaluationStrategy(ClassificationEvaluationStrategy):
             ax.set_ylabel("True Label")
             ax.set_title(title)
             plt.tight_layout()
+            plt.show()
 
             logger.info("Confusion matrix heatmap created successfully.")
 
@@ -335,38 +355,36 @@ class ROCCurveEvaluationStrategy(ClassificationEvaluationStrategy):
                 logger.info("Computing binary ROC curve.")
                 fpr, tpr, _ = roc_curve(y_test, y_pred_proba[:, 1])
                 roc_auc = auc(fpr, tpr)
-                
-                ax.plot(fpr, tpr, color="darkorange", lw=2, label=f"ROC curve (AUC = {roc_auc:.3f})")
+                ax.plot(fpr, tpr, color="darkorange", lw=2,
+                        label=f"ROC curve (AUC = {roc_auc:.3f})")
                 ax.set_xlim([0.0, 1.0])
                 ax.set_ylim([0.0, 1.05])
                 ax.set_xlabel("False Positive Rate")
                 ax.set_ylabel("True Positive Rate")
                 ax.set_title("Receiver Operating Characteristic (ROC)")
-                ax.legend(loc="lower right")
-                
+
             else:
-                # Multiclass classification
+                # Multiclass — One-vs-Rest
                 logger.info("Computing multiclass ROC curves (One-vs-Rest).")
                 roc_auc = roc_auc_score(y_test, y_pred_proba, multi_class="ovr")
-                
-                colors = ["blue", "red", "green", "orange", "purple"]
+                colors  = ["blue", "red", "green", "orange", "purple"]
                 for i in range(n_classes):
-                    y_test_binary = (y_test == i).astype(int)
-                    fpr, tpr, _ = roc_curve(y_test_binary, y_pred_proba[:, i])
+                    y_test_bin    = (y_test == i).astype(int)
+                    fpr, tpr, _   = roc_curve(y_test_bin, y_pred_proba[:, i])
                     roc_auc_class = auc(fpr, tpr)
-                    ax.plot(fpr, tpr, color=colors[i % len(colors)], lw=2, 
-                           label=f"Class {i} (AUC = {roc_auc_class:.3f})")
-                
+                    ax.plot(fpr, tpr, color=colors[i % len(colors)], lw=2,
+                            label=f"Class {i} (AUC = {roc_auc_class:.3f})")
                 ax.set_xlim([0.0, 1.0])
                 ax.set_ylim([0.0, 1.05])
                 ax.set_xlabel("False Positive Rate")
                 ax.set_ylabel("True Positive Rate")
-                ax.set_title("ROC Curve (Multiclass - One-vs-Rest)")
-                ax.legend(loc="lower right")
+                ax.set_title("ROC Curve (Multiclass — One-vs-Rest)")
 
-            # Add diagonal line
+            # Add diagonal line — added BEFORE legend so it appears in it
             ax.plot([0, 1], [0, 1], "k--", lw=1, label="Random Classifier")
+            ax.legend(loc="lower right")
             plt.tight_layout()
+            plt.show()
 
             logger.info(f"ROC curve created with AUC = {roc_auc:.4f}")
 
@@ -451,6 +469,7 @@ class PrecisionRecallCurveEvaluationStrategy(ClassificationEvaluationStrategy):
             ax.legend(loc="upper right")
             ax.grid(alpha=0.3)
             plt.tight_layout()
+            plt.show()
 
             logger.info(f"PR curve created with Average Precision = {avg_precision:.4f}")
 
@@ -549,6 +568,7 @@ class CalibrationCurveEvaluationStrategy(ClassificationEvaluationStrategy):
             ax.legend(loc='lower right')
             ax.grid(True, alpha=0.3)
             plt.tight_layout()
+            plt.show()
 
             logger.info("Calibration curve created successfully.")
 
@@ -634,23 +654,26 @@ class DETCurveEvaluationStrategy(ClassificationEvaluationStrategy):
             logger.info("Computing DET curve.")
             fpr, fnr, _ = det_curve(y_test_binary, y_proba)
 
-            # Create DET curve plot
+            # Clip zeros before log scale to avoid log(0) = -inf crash
+            eps = 1e-6
+            fpr_plot = np.clip(fpr, eps, 1.0)
+            fnr_plot = np.clip(fnr, eps, 1.0)
+
             fig, ax = plt.subplots(figsize=self.figsize)
-            
-            # Plot DET curve
-            ax.plot(fpr, fnr, marker='o', linewidth=2, color='darkred', label='DET Curve')
-            
-            ax.set_xlabel('False Positive Rate (False Alarms)')
-            ax.set_ylabel('False Negative Rate (Misses)')
-            ax.set_title('Detection Error Tradeoff (DET) Curve\nOptimize Balance Between Both Error Types')
-            ax.legend(loc='upper right')
+            ax.plot(fpr_plot, fnr_plot, marker="o", linewidth=2,
+                    color="darkred", label="DET Curve")
+            ax.set_xlabel("False Positive Rate (False Alarms)")
+            ax.set_ylabel("False Negative Rate (Misses)")
+            ax.set_title(
+                "Detection Error Tradeoff (DET) Curve\n"
+                "Optimize Balance Between Both Error Types"
+            )
+            ax.legend(loc="upper right")
             ax.grid(True, alpha=0.3)
-            
-            # Log scale for better visualization of small error rates
-            ax.set_xscale('log')
-            ax.set_yscale('log')
-            
+            ax.set_xscale("log")
+            ax.set_yscale("log")
             plt.tight_layout()
+            plt.show()
 
             logger.info("DET curve created successfully.")
 

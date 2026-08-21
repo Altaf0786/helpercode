@@ -1,691 +1,661 @@
 """
 Statistical Test Module
 
-This module provides a comprehensive collection of statistical tests
-using the Strategy pattern for flexible test selection and execution.
+Strategy pattern implementation for statistical tests.
 
-Supported Tests:
-- Chi-Square Test (categorical association)
-- Mann-Whitney U Test (non-parametric, two independent samples)
-- Kruskal-Wallis Test (non-parametric, multiple groups)
-- Correlation Tests (Pearson & Spearman)
-- t-Test (independent, paired, two-tailed)
-- ANOVA Test (one-way analysis of variance)
-- F-Test (equality of variances)
-- Levene's Test (equality of variances)
-- Anderson-Darling Test (normality)
-- Goodness of Fit Test (chi-square)
+Supported tests:
+- ChiSquareTest          : Association between two categorical variables
+- MannWhitneyUTest       : Non-parametric two independent samples
+- KruskalTest            : Non-parametric multiple groups
+- CorrelationTest        : Pearson or Spearman correlation
+- TTest                  : Independent two-sample t-test
+- PairedTTest            : Paired (dependent) samples t-test
+- ANOVATest              : One-way ANOVA for multiple groups
+- FTest                  : Equality of variances (two samples, two-tailed)
+- LeveneTest             : Equality of variances (robust, multiple groups)
+- AndersonDarlingTest    : Normality test
+- GoodnessOfFitTest      : Chi-square goodness of fit
+
+Each test returns a dict with:
+    test, statistic, p_value, reject_h0, interpretation, alpha
 
 Usage:
-    from statistical_test import StatisticalTestContext, ChiSquareTest
     context = StatisticalTestContext(ChiSquareTest())
-    chi2, p_value = context.execute_test(df, 'col1', 'col2', alpha=0.05)
+    result  = context.execute_test(df, "col1", "col2", alpha=0.05)
+    print(result["interpretation"])
 """
 
 import logging
 from abc import ABC, abstractmethod
-from typing import Tuple, Any, Union, List
-import scipy.stats as stats
+from typing import Any, Dict, List, Tuple, Union
+
 import numpy as np
 import pandas as pd
+import scipy.stats as stats
 
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
+)
 logger = logging.getLogger(__name__)
 
 
+# ---------------------------------------------------------------------------
+# Abstract Base Class
+# ---------------------------------------------------------------------------
+
 class StatisticalTest(ABC):
-    """Abstract base class for statistical tests."""
-    
+    """
+    Interface for all statistical tests.
+
+    Every concrete test must implement run_test() which returns a
+    structured result dict — not just a bare tuple.
+    """
+
     @abstractmethod
-    def run_test(self, data: pd.DataFrame, *cols, alpha: float = 0.05) -> Tuple[float, float]:
+    def run_test(
+        self,
+        data: pd.DataFrame,
+        *cols: str,
+        alpha: float = 0.05,
+        **kwargs,
+    ) -> Dict[str, Any]:
         """
         Run the statistical test.
-        
-        Args:
-            data: Input DataFrame
-            *cols: Column names to perform test on
-            alpha: Significance level (default: 0.05)
-            
-        Returns:
-            Tuple of (test_statistic, p_value)
+
+        Parameters
+        ----------
+        data   : Input DataFrame.
+        *cols  : Column names used by the test.
+        alpha  : Significance level (default 0.05).
+        **kwargs : Test-specific extra parameters.
+
+        Returns
+        -------
+        dict with keys:
+            test, statistic, p_value, reject_h0, interpretation, alpha
         """
         pass
 
-# Chi-Square Test Implementation
+    # ------------------------------------------------------------------
+    # Shared helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _check_cols(data: pd.DataFrame, *cols: str) -> None:
+        missing = [c for c in cols if c not in data.columns]
+        if missing:
+            raise ValueError(f"Columns not found in DataFrame: {missing}.")
+
+    @staticmethod
+    def _result(
+        test_name: str,
+        statistic: float,
+        p_value: float,
+        alpha: float,
+        h0_description: str,
+        reject_msg: str,
+        fail_msg: str,
+        **extra,
+    ) -> Dict[str, Any]:
+        """Build a structured result dict."""
+        reject = p_value < alpha
+        return {
+            "test":            test_name,
+            "statistic":       round(float(statistic), 6),
+            "p_value":         round(float(p_value), 6),
+            "alpha":           alpha,
+            "reject_h0":       reject,
+            "interpretation":  reject_msg if reject else fail_msg,
+            "h0":              h0_description,
+            **extra,
+        }
+
+    @staticmethod
+    def _align_dropna(
+        data: pd.DataFrame, col1: str, col2: str
+    ) -> Tuple[pd.Series, pd.Series]:
+        """
+        Drop rows where EITHER column is NaN so both series stay aligned.
+        Critical for correlation and paired tests.
+        """
+        subset = data[[col1, col2]].dropna()
+        return subset[col1], subset[col2]
+
+
+# ---------------------------------------------------------------------------
+# 1. Chi-Square Test
+# ---------------------------------------------------------------------------
+
 class ChiSquareTest(StatisticalTest):
     """Tests association between two categorical variables."""
-    
-    def run_test(self, data: pd.DataFrame, col1: str, col2: str, alpha: float = 0.05) -> Tuple[float, float]:
-        """
-        Perform chi-square test of independence.
-        
-        Args:
-            data: Input DataFrame
-            col1: First categorical column
-            col2: Second categorical column
-            alpha: Significance level (default: 0.05)
-            
-        Returns:
-            Tuple of (chi2_statistic, p_value)
-        """
-        try:
-            if not all(col in data.columns for col in [col1, col2]):
-                raise ValueError(f"Columns {col1} or {col2} not found in DataFrame")
-            
-            contingency_table = pd.crosstab(data[col1], data[col2])
-            chi2, p, dof, expected = stats.chi2_contingency(contingency_table)
-            
-            logger.info(f"Chi-Square Test: {col1} vs {col2}")
-            logger.info(f"Test Statistic: {chi2:.4f}, p-value: {p:.6f}, DOF: {dof}")
-            
-            if p < alpha:
-                logger.info(f"Reject null hypothesis (p < {alpha}): Distributions are significantly different")
-            else:
-                logger.info(f"Fail to reject null hypothesis (p >= {alpha}): Distributions are not significantly different")
-            
-            return chi2, p
-        except Exception as e:
-            logger.error(f"Error in Chi-Square Test: {str(e)}")
-            raise
 
-# Mann-Whitney U Test Implementation
+    def run_test(
+        self,
+        data: pd.DataFrame,
+        col1: str,
+        col2: str,
+        alpha: float = 0.05,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        self._check_cols(data, col1, col2)
+        ct = pd.crosstab(data[col1], data[col2])
+        chi2, p, dof, expected = stats.chi2_contingency(ct)
+        logger.info(
+            f"ChiSquare [{col1} vs {col2}]: χ²={chi2:.4f}, p={p:.6f}, dof={dof}"
+        )
+        return self._result(
+            "Chi-Square Test", chi2, p, alpha,
+            f"No association between {col1} and {col2}",
+            f"Significant association between '{col1}' and '{col2}' (χ²={chi2:.4f}, p={p:.4f}).",
+            f"No significant association between '{col1}' and '{col2}' (p={p:.4f}).",
+            dof=dof, cramers_v=self._cramers_v(chi2, ct),
+        )
+
+    @staticmethod
+    def _cramers_v(chi2: float, ct: pd.DataFrame) -> float:
+        """Cramér's V effect size."""
+        n    = ct.values.sum()
+        k    = min(ct.shape) - 1
+        return float(np.sqrt(chi2 / (n * k))) if k > 0 and n > 0 else float("nan")
+
+
+# ---------------------------------------------------------------------------
+# 2. Mann-Whitney U Test
+# ---------------------------------------------------------------------------
+
 class MannWhitneyUTest(StatisticalTest):
-    """Non-parametric test for two independent samples (ranks)."""
-    
-    def run_test(self, data: pd.DataFrame, col1: str, col2: str, alpha: float = 0.05) -> Tuple[float, float]:
-        """
-        Perform Mann-Whitney U test (non-parametric alternative to t-test).
-        
-        Args:
-            data: Input DataFrame
-            col1: First column
-            col2: Second column
-            alpha: Significance level (default: 0.05)
-            
-        Returns:
-            Tuple of (u_statistic, p_value)
-        """
-        try:
-            if not all(col in data.columns for col in [col1, col2]):
-                raise ValueError(f"Columns {col1} or {col2} not found in DataFrame")
-            
-            u_stat, p_val = stats.mannwhitneyu(data[col1].dropna(), data[col2].dropna())
-            
-            logger.info(f"Mann-Whitney U Test: {col1} vs {col2}")
-            logger.info(f"Test Statistic: {u_stat:.4f}, p-value: {p_val:.6f}")
-            
-            if p_val < alpha:
-                logger.info(f"Reject null hypothesis (p < {alpha}): Distributions are significantly different")
-            else:
-                logger.info(f"Fail to reject null hypothesis (p >= {alpha}): Distributions are not significantly different")
-            
-            return u_stat, p_val
-        except Exception as e:
-            logger.error(f"Error in Mann-Whitney U Test: {str(e)}")
-            raise
+    """Non-parametric test for two independent samples."""
 
-# Kruskal-Wallis Test Implementation
+    def run_test(
+        self,
+        data: pd.DataFrame,
+        col1: str,
+        col2: str,
+        alpha: float = 0.05,
+        alternative: str = "two-sided",
+        **kwargs,
+    ) -> Dict[str, Any]:
+        self._check_cols(data, col1, col2)
+        g1 = data[col1].dropna()
+        g2 = data[col2].dropna()
+        u, p = stats.mannwhitneyu(g1, g2, alternative=alternative)
+        logger.info(
+            f"MannWhitneyU [{col1} vs {col2}]: U={u:.4f}, p={p:.6f}"
+        )
+        return self._result(
+            "Mann-Whitney U Test", u, p, alpha,
+            f"Same distribution: {col1} and {col2}",
+            f"Distributions of '{col1}' and '{col2}' differ significantly (U={u:.4f}, p={p:.4f}).",
+            f"No significant difference between '{col1}' and '{col2}' (p={p:.4f}).",
+            alternative=alternative,
+        )
+
+
+# ---------------------------------------------------------------------------
+# 3. Kruskal-Wallis Test
+# ---------------------------------------------------------------------------
+
 class KruskalTest(StatisticalTest):
-    """Non-parametric test for multiple independent groups (ranks)."""
-    
-    def run_test(self, data: pd.DataFrame, *cols, alpha: float = 0.05) -> Tuple[float, float]:
-        """
-        Perform Kruskal-Wallis H-test for multiple independent samples.
-        
-        Args:
-            data: Input DataFrame
-            *cols: Column names for groups
-            alpha: Significance level (default: 0.05)
-            
-        Returns:
-            Tuple of (h_statistic, p_value)
-        """
-        try:
-            if not all(col in data.columns for col in cols):
-                raise ValueError(f"One or more columns not found in DataFrame")
-            
-            groups = [data[col].dropna() for col in cols]
-            h_stat, p_val = stats.kruskal(*groups)
-            
-            logger.info(f"Kruskal-Wallis Test: {', '.join(cols)}")
-            logger.info(f"Test Statistic: {h_stat:.4f}, p-value: {p_val:.6f}")
-            
-            if p_val < alpha:
-                logger.info(f"Reject null hypothesis (p < {alpha}): Distributions are significantly different")
-            else:
-                logger.info(f"Fail to reject null hypothesis (p >= {alpha}): Distributions are not significantly different")
-            
-            return h_stat, p_val
-        except Exception as e:
-            logger.error(f"Error in Kruskal-Wallis Test: {str(e)}")
-            raise
+    """Non-parametric test for multiple independent groups."""
 
-# Correlation Test Implementation (Pearson, Spearman)
+    def run_test(
+        self,
+        data: pd.DataFrame,
+        *cols: str,
+        alpha: float = 0.05,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        self._check_cols(data, *cols)
+        if len(cols) < 2:
+            raise ValueError("Kruskal-Wallis requires at least 2 groups.")
+        groups = [data[c].dropna() for c in cols]
+        h, p   = stats.kruskal(*groups)
+        logger.info(f"Kruskal [{', '.join(cols)}]: H={h:.4f}, p={p:.6f}")
+        return self._result(
+            "Kruskal-Wallis Test", h, p, alpha,
+            "All group distributions are equal",
+            f"At least one group differs significantly (H={h:.4f}, p={p:.4f}).",
+            f"No significant difference across groups (p={p:.4f}).",
+            groups=list(cols),
+        )
+
+
+# ---------------------------------------------------------------------------
+# 4. Correlation Test (Pearson / Spearman)
+# ---------------------------------------------------------------------------
+
 class CorrelationTest(StatisticalTest):
-    """Tests correlation between two variables."""
-    
-    def run_test(self, data: pd.DataFrame, col1: str, col2: str, method: str = 'pearson', 
-                 alpha: float = 0.05) -> Tuple[float, float]:
-        """
-        Perform correlation test between two variables.
-        
-        Args:
-            data: Input DataFrame
-            col1: First column
-            col2: Second column
-            method: 'pearson' (parametric) or 'spearman' (non-parametric)
-            alpha: Significance level (default: 0.05)
-            
-        Returns:
-            Tuple of (correlation_coefficient, p_value)
-        """
-        try:
-            if not all(col in data.columns for col in [col1, col2]):
-                raise ValueError(f"Columns {col1} or {col2} not found in DataFrame")
-            
-            if method not in ['pearson', 'spearman']:
-                raise ValueError("Method must be 'pearson' or 'spearman'")
-            
-            if method == 'pearson':
-                corr_stat, p_val = stats.pearsonr(data[col1].dropna(), data[col2].dropna())
-                method_name = "Pearson"
-            else:
-                corr_stat, p_val = stats.spearmanr(data[col1].dropna(), data[col2].dropna())
-                method_name = "Spearman"
-            
-            logger.info(f"{method_name} Correlation Test: {col1} vs {col2}")
-            logger.info(f"Correlation Coefficient: {corr_stat:.4f}, p-value: {p_val:.6f}")
-            
-            if p_val < alpha:
-                logger.info(f"Reject null hypothesis (p < {alpha}): Significant correlation exists")
-            else:
-                logger.info(f"Fail to reject null hypothesis (p >= {alpha}): No significant correlation")
-            
-            return corr_stat, p_val
-        except Exception as e:
-            logger.error(f"Error in Correlation Test: {str(e)}")
-            raise
-# t-test Implementation
+    """Tests correlation between two numeric variables."""
+
+    def run_test(
+        self,
+        data: pd.DataFrame,
+        col1: str,
+        col2: str,
+        alpha: float = 0.05,
+        method: str = "pearson",
+        **kwargs,
+    ) -> Dict[str, Any]:
+        self._check_cols(data, col1, col2)
+        if method not in ("pearson", "spearman"):
+            raise ValueError("method must be 'pearson' or 'spearman'.")
+
+        # Align on joint non-NaN rows to prevent length mismatch
+        s1, s2 = self._align_dropna(data, col1, col2)
+
+        if method == "pearson":
+            r, p        = stats.pearsonr(s1, s2)
+            method_name = "Pearson"
+        else:
+            r, p        = stats.spearmanr(s1, s2)
+            method_name = "Spearman"
+
+        logger.info(
+            f"{method_name} Correlation [{col1} vs {col2}]: r={r:.4f}, p={p:.6f}"
+        )
+        return self._result(
+            f"{method_name} Correlation Test", r, p, alpha,
+            f"No significant correlation between {col1} and {col2}",
+            f"Significant {method_name} correlation: r={r:.4f} (p={p:.4f}).",
+            f"No significant {method_name} correlation (p={p:.4f}).",
+            correlation=round(float(r), 4),
+            method=method,
+        )
+
+
+# ---------------------------------------------------------------------------
+# 5. Independent t-Test
+# ---------------------------------------------------------------------------
+
 class TTest(StatisticalTest):
-    """Parametric test for two independent samples (means)."""
-    
-    def run_test(self, data: pd.DataFrame, col1: str, col2: str, alpha: float = 0.05) -> Tuple[float, float]:
-        """
-        Perform independent two-sample t-test.
-        
-        Args:
-            data: Input DataFrame
-            col1: First column
-            col2: Second column
-            alpha: Significance level (default: 0.05)
-            
-        Returns:
-            Tuple of (t_statistic, p_value)
-        """
-        try:
-            if not all(col in data.columns for col in [col1, col2]):
-                raise ValueError(f"Columns {col1} or {col2} not found in DataFrame")
-            
-            group1 = data[col1].dropna()
-            group2 = data[col2].dropna()
-            
-            if len(group1) < 2 or len(group2) < 2:
-                raise ValueError("Each group must have at least 2 observations")
-            
-            t_stat, p_val = stats.ttest_ind(group1, group2)
-            
-            logger.info(f"t-Test: {col1} vs {col2}")
-            logger.info(f"Test Statistic: {t_stat:.4f}, p-value: {p_val:.6f}")
-            
-            if p_val < alpha:
-                logger.info(f"Reject null hypothesis (p < {alpha}): Means are significantly different")
-            else:
-                logger.info(f"Fail to reject null hypothesis (p >= {alpha}): Means are not significantly different")
-            
-            return t_stat, p_val
-        except Exception as e:
-            logger.error(f"Error in t-Test: {str(e)}")
-            raise
+    """Independent two-sample t-test (two-tailed by default)."""
 
-# Two-Tailed T-Test Implementation
-class TwoTailedTTest(StatisticalTest):
-    """Two-tailed independent t-test for testing differences in means."""
-    
-    def run_test(self, data: pd.DataFrame, col1: str, col2: str, alpha: float = 0.05) -> Tuple[float, float]:
-        """
-        Perform two-tailed independent t-test.
-        
-        Args:
-            data: Input DataFrame
-            col1: First column
-            col2: Second column
-            alpha: Significance level (default: 0.05)
-            
-        Returns:
-            Tuple of (t_statistic, p_value)
-        """
-        try:
-            if not all(col in data.columns for col in [col1, col2]):
-                raise ValueError(f"Columns {col1} or {col2} not found in DataFrame")
-            
-            group1 = data[col1].dropna()
-            group2 = data[col2].dropna()
-            
-            if len(group1) < 2 or len(group2) < 2:
-                raise ValueError("Each group must have at least 2 observations")
-            
-            t_stat, p_val = stats.ttest_ind(group1, group2)
-            
-            logger.info(f"Two-Tailed t-Test: {col1} vs {col2}")
-            logger.info(f"Test Statistic: {t_stat:.4f}, p-value: {p_val:.6f}")
-            
-            if p_val < alpha:
-                logger.info(f"Reject null hypothesis (p < {alpha}): Means are significantly different")
-            else:
-                logger.info(f"Fail to reject null hypothesis (p >= {alpha}): Means are not significantly different")
-            
-            return t_stat, p_val
-        except Exception as e:
-            logger.error(f"Error in Two-Tailed t-Test: {str(e)}")
-            raise
+    def run_test(
+        self,
+        data: pd.DataFrame,
+        col1: str,
+        col2: str,
+        alpha: float = 0.05,
+        equal_var: bool = True,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        self._check_cols(data, col1, col2)
+        g1 = data[col1].dropna()
+        g2 = data[col2].dropna()
+        if len(g1) < 2 or len(g2) < 2:
+            raise ValueError("Each group must have at least 2 observations.")
+        t, p = stats.ttest_ind(g1, g2, equal_var=equal_var)
+        label = "Independent t-Test" + (" (Welch)" if not equal_var else "")
+        logger.info(f"{label} [{col1} vs {col2}]: t={t:.4f}, p={p:.6f}")
+        return self._result(
+            label, t, p, alpha,
+            f"Means of {col1} and {col2} are equal",
+            f"Means differ significantly: t={t:.4f}, p={p:.4f}.",
+            f"No significant difference in means (p={p:.4f}).",
+            equal_var=equal_var,
+        )
 
-# Paired T-Test Implementation
+
+# ---------------------------------------------------------------------------
+# 6. Paired t-Test
+# ---------------------------------------------------------------------------
+
 class PairedTTest(StatisticalTest):
-    """Parametric test for two dependent/paired samples (means)."""
-    
-    def run_test(self, data: pd.DataFrame, col1: str, col2: str, alpha: float = 0.05) -> Tuple[float, float]:
-        """
-        Perform paired t-test for dependent samples.
-        
-        Args:
-            data: Input DataFrame
-            col1: First column (before/first measurement)
-            col2: Second column (after/second measurement)
-            alpha: Significance level (default: 0.05)
-            
-        Returns:
-            Tuple of (t_statistic, p_value)
-        """
-        try:
-            if not all(col in data.columns for col in [col1, col2]):
-                raise ValueError(f"Columns {col1} or {col2} not found in DataFrame")
-            
-            group1 = data[col1].dropna()
-            group2 = data[col2].dropna()
-            
-            if len(group1) < 2 or len(group2) < 2:
-                raise ValueError("Each group must have at least 2 observations")
-            
-            if len(group1) != len(group2):
-                raise ValueError("Paired t-test requires equal sample sizes")
-            
-            t_stat, p_val = stats.ttest_rel(group1, group2)
-            
-            logger.info(f"Paired t-Test: {col1} vs {col2}")
-            logger.info(f"Test Statistic: {t_stat:.4f}, p-value: {p_val:.6f}")
-            
-            if p_val < alpha:
-                logger.info(f"Reject null hypothesis (p < {alpha}): Paired means are significantly different")
-            else:
-                logger.info(f"Fail to reject null hypothesis (p >= {alpha}): Paired means are not significantly different")
-            
-            return t_stat, p_val
-        except Exception as e:
-            logger.error(f"Error in Paired t-Test: {str(e)}")
-            raise
+    """Paired (dependent) samples t-test."""
 
-# One-Way ANOVA Test Implementation
+    def run_test(
+        self,
+        data: pd.DataFrame,
+        col1: str,
+        col2: str,
+        alpha: float = 0.05,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        self._check_cols(data, col1, col2)
+        # Align on jointly non-NaN rows — prevents silent length mismatch
+        g1, g2 = self._align_dropna(data, col1, col2)
+        if len(g1) < 2:
+            raise ValueError("Paired t-test requires at least 2 paired observations.")
+        t, p = stats.ttest_rel(g1, g2)
+        logger.info(f"Paired t-Test [{col1} vs {col2}]: t={t:.4f}, p={p:.6f}")
+        return self._result(
+            "Paired t-Test", t, p, alpha,
+            f"No difference between paired {col1} and {col2}",
+            f"Paired means differ significantly: t={t:.4f}, p={p:.4f}.",
+            f"No significant difference in paired means (p={p:.4f}).",
+            n_pairs=int(len(g1)),
+        )
+
+
+# ---------------------------------------------------------------------------
+# 7. One-Way ANOVA
+# ---------------------------------------------------------------------------
+
 class ANOVATest(StatisticalTest):
-    """Parametric test for multiple independent groups (means)."""
-    
-    def run_test(self, data: pd.DataFrame, *cols, alpha: float = 0.05) -> Tuple[float, float]:
-        """
-        Perform one-way ANOVA test for multiple groups.
-        
-        Args:
-            data: Input DataFrame
-            *cols: Column names for multiple groups
-            alpha: Significance level (default: 0.05)
-            
-        Returns:
-            Tuple of (f_statistic, p_value)
-        """
-        try:
-            if not all(col in data.columns for col in cols):
-                raise ValueError(f"One or more columns not found in DataFrame")
-            
-            if len(cols) < 2:
-                raise ValueError("ANOVA requires at least 2 groups")
-            
-            groups = [data[col].dropna() for col in cols]
-            
-            if any(len(g) < 2 for g in groups):
-                raise ValueError("Each group must have at least 2 observations")
-            
-            f_stat, p_val = stats.f_oneway(*groups)
-            
-            logger.info(f"One-Way ANOVA Test: {', '.join(cols)}")
-            logger.info(f"Test Statistic: {f_stat:.4f}, p-value: {p_val:.6f}")
-            
-            if p_val < alpha:
-                logger.info(f"Reject null hypothesis (p < {alpha}): Group means are significantly different")
-            else:
-                logger.info(f"Fail to reject null hypothesis (p >= {alpha}): Group means are not significantly different")
-            
-            return f_stat, p_val
-        except Exception as e:
-            logger.error(f"Error in ANOVA Test: {str(e)}")
-            raise
+    """One-way ANOVA for multiple independent groups."""
 
-# F-Test for equality of variances
+    def run_test(
+        self,
+        data: pd.DataFrame,
+        *cols: str,
+        alpha: float = 0.05,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        self._check_cols(data, *cols)
+        if len(cols) < 2:
+            raise ValueError("ANOVA requires at least 2 groups.")
+        groups = [data[c].dropna() for c in cols]
+        if any(len(g) < 2 for g in groups):
+            raise ValueError("Each group must have at least 2 observations.")
+        f, p = stats.f_oneway(*groups)
+        logger.info(f"ANOVA [{', '.join(cols)}]: F={f:.4f}, p={p:.6f}")
+        return self._result(
+            "One-Way ANOVA", f, p, alpha,
+            "All group means are equal",
+            f"At least one group mean differs significantly (F={f:.4f}, p={p:.4f}).",
+            f"No significant difference across group means (p={p:.4f}).",
+            groups=list(cols),
+        )
+
+
+# ---------------------------------------------------------------------------
+# 8. F-Test (equality of variances, two-tailed)
+# ---------------------------------------------------------------------------
+
 class FTest(StatisticalTest):
-    """Tests equality of variances between two samples."""
-    
-    def run_test(self, data: pd.DataFrame, col1: str, col2: str, alpha: float = 0.05) -> Tuple[float, float]:
-        """
-        Perform F-test for equality of variances.
-        
-        Args:
-            data: Input DataFrame
-            col1: First column
-            col2: Second column
-            alpha: Significance level (default: 0.05)
-            
-        Returns:
-            Tuple of (f_statistic, p_value)
-        """
-        try:
-            if not all(col in data.columns for col in [col1, col2]):
-                raise ValueError(f"Columns {col1} or {col2} not found in DataFrame")
-            
-            col1_data = data[col1].dropna()
-            col2_data = data[col2].dropna()
-            
-            if len(col1_data) < 2 or len(col2_data) < 2:
-                raise ValueError("Each group must have at least 2 observations")
-            
-            var1 = np.var(col1_data, ddof=1)
-            var2 = np.var(col2_data, ddof=1)
-            f_stat = var1 / var2
-            dfn = len(col1_data) - 1
-            dfd = len(col2_data) - 1
-            p_val = 1 - stats.f.cdf(f_stat, dfn, dfd)
-            
-            logger.info(f"F-Test: {col1} vs {col2}")
-            logger.info(f"Test Statistic: {f_stat:.4f}, p-value: {p_val:.6f}")
-            
-            if p_val < alpha:
-                logger.info(f"Reject null hypothesis (p < {alpha}): Variances are significantly different")
-            else:
-                logger.info(f"Fail to reject null hypothesis (p >= {alpha}): Variances are not significantly different")
-            
-            return f_stat, p_val
-        except Exception as e:
-            logger.error(f"Error in F-Test: {str(e)}")
-            raise
+    """
+    F-test for equality of variances between two samples.
+    Two-tailed: tests whether var1 ≠ var2.
+    """
 
-# Levene's Test for equality of variances
+    def run_test(
+        self,
+        data: pd.DataFrame,
+        col1: str,
+        col2: str,
+        alpha: float = 0.05,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        self._check_cols(data, col1, col2)
+        d1 = data[col1].dropna()
+        d2 = data[col2].dropna()
+        if len(d1) < 2 or len(d2) < 2:
+            raise ValueError("Each group must have at least 2 observations.")
+
+        var1  = float(np.var(d1, ddof=1))
+        var2  = float(np.var(d2, ddof=1))
+        f     = var1 / var2
+        dfn   = len(d1) - 1
+        dfd   = len(d2) - 1
+
+        # Two-tailed p-value: 2 * min(lower, upper) tail
+        p_upper = 1 - stats.f.cdf(f, dfn, dfd)
+        p_lower = stats.f.cdf(f, dfn, dfd)
+        p       = float(2 * min(p_upper, p_lower))
+
+        logger.info(
+            f"F-Test [{col1} vs {col2}]: F={f:.4f}, p={p:.6f} (two-tailed)"
+        )
+        return self._result(
+            "F-Test (Equality of Variances)", f, p, alpha,
+            f"Variances of {col1} and {col2} are equal",
+            f"Variances differ significantly: F={f:.4f}, p={p:.4f}.",
+            f"No significant difference in variances (p={p:.4f}).",
+            var1=round(var1, 4), var2=round(var2, 4),
+        )
+
+
+# ---------------------------------------------------------------------------
+# 9. Levene's Test
+# ---------------------------------------------------------------------------
+
 class LeveneTest(StatisticalTest):
-    """Tests equality of variances across multiple groups (robust alternative to F-test)."""
-    
-    def run_test(self, data: pd.DataFrame, *cols, alpha: float = 0.05) -> Tuple[float, float]:
-        """
-        Perform Levene's test for equality of variances (robust to non-normality).
-        
-        Args:
-            data: Input DataFrame
-            *cols: Column names for multiple groups
-            alpha: Significance level (default: 0.05)
-            
-        Returns:
-            Tuple of (test_statistic, p_value)
-        """
-        try:
-            if not all(col in data.columns for col in cols):
-                raise ValueError(f"One or more columns not found in DataFrame")
-            
-            if len(cols) < 2:
-                raise ValueError("Levene's test requires at least 2 groups")
-            
-            groups = [data[col].dropna() for col in cols]
-            
-            if any(len(g) < 2 for g in groups):
-                raise ValueError("Each group must have at least 2 observations")
-            
-            stat, p_val = stats.levene(*groups)
-            
-            logger.info(f"Levene's Test: {', '.join(cols)}")
-            logger.info(f"Test Statistic: {stat:.4f}, p-value: {p_val:.6f}")
-            
-            if p_val < alpha:
-                logger.info(f"Reject null hypothesis (p < {alpha}): Variances are significantly different")
-            else:
-                logger.info(f"Fail to reject null hypothesis (p >= {alpha}): Variances are not significantly different")
-            
-            return stat, p_val
-        except Exception as e:
-            logger.error(f"Error in Levene's Test: {str(e)}")
-            raise
+    """Levene's test for equality of variances (robust to non-normality)."""
 
-# Anderson-Darling Test for normality
+    def run_test(
+        self,
+        data: pd.DataFrame,
+        *cols: str,
+        alpha: float = 0.05,
+        center: str = "median",
+        **kwargs,
+    ) -> Dict[str, Any]:
+        self._check_cols(data, *cols)
+        if len(cols) < 2:
+            raise ValueError("Levene's test requires at least 2 groups.")
+        groups = [data[c].dropna() for c in cols]
+        if any(len(g) < 2 for g in groups):
+            raise ValueError("Each group must have at least 2 observations.")
+        stat, p = stats.levene(*groups, center=center)
+        logger.info(
+            f"Levene [{', '.join(cols)}]: W={stat:.4f}, p={p:.6f}"
+        )
+        return self._result(
+            "Levene's Test", stat, p, alpha,
+            "All group variances are equal",
+            f"Group variances differ significantly (W={stat:.4f}, p={p:.4f}).",
+            f"No significant difference in group variances (p={p:.4f}).",
+            groups=list(cols), center=center,
+        )
+
+
+# ---------------------------------------------------------------------------
+# 10. Anderson-Darling Test
+# ---------------------------------------------------------------------------
+
 class AndersonDarlingTest(StatisticalTest):
     """Tests whether data follows a normal distribution."""
-    
-    def run_test(self, data: pd.DataFrame, col: str, alpha: float = 0.05) -> Tuple[float, np.ndarray]:
-        """
-        Perform Anderson-Darling test for normality.
-        
-        Args:
-            data: Input DataFrame
-            col: Column to test for normality
-            alpha: Significance level (default: 0.05)
-            
-        Returns:
-            Tuple of (test_statistic, critical_values)
-        """
-        try:
-            if col not in data.columns:
-                raise ValueError(f"Column {col} not found in DataFrame")
-            
-            col_data = data[col].dropna()
-            
-            if len(col_data) < 3:
-                raise ValueError("Column must have at least 3 observations")
-            
-            result = stats.anderson(col_data)
-            
-            # Map alpha to significance level index (2 corresponds to 5%)
-            alpha_map = {0.15: 0, 0.10: 1, 0.05: 2, 0.025: 3, 0.01: 4}
-            sig_level_idx = alpha_map.get(alpha, 2)
-            
-            logger.info(f"Anderson-Darling Test: {col}")
-            logger.info(f"Test Statistic: {result.statistic:.4f}")
-            logger.info(f"Critical Values: {result.critical_values}")
-            
-            significant = result.statistic > result.critical_values[sig_level_idx]
-            
-            if significant:
-                logger.info(f"Reject null hypothesis: Data is NOT normally distributed")
-            else:
-                logger.info(f"Fail to reject null hypothesis: Data appears normally distributed")
-            
-            return result.statistic, result.critical_values
-        except Exception as e:
-            logger.error(f"Error in Anderson-Darling Test: {str(e)}")
-            raise
 
-# Chi-Square Goodness of Fit Test
+    _ALPHA_MAP = {0.15: 0, 0.10: 1, 0.05: 2, 0.025: 3, 0.01: 4}
+
+    def run_test(
+        self,
+        data: pd.DataFrame,
+        col: str,
+        alpha: float = 0.05,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        self._check_cols(data, col)
+        d = data[col].dropna()
+        if len(d) < 3:
+            raise ValueError("Anderson-Darling requires at least 3 observations.")
+
+        result = stats.anderson(d)
+        idx    = self._ALPHA_MAP.get(alpha, 2)
+        cv     = float(result.critical_values[idx])
+        reject = bool(result.statistic > cv)
+
+        logger.info(
+            f"Anderson-Darling [{col}]: A²={result.statistic:.4f}, "
+            f"CV@{alpha}={cv:.4f}"
+        )
+        return {
+            "test":            "Anderson-Darling Test",
+            "statistic":       round(float(result.statistic), 6),
+            "critical_value":  round(cv, 6),
+            "critical_values": result.critical_values.tolist(),
+            "significance_levels": result.significance_level.tolist(),
+            "alpha":           alpha,
+            "reject_h0":       reject,
+            "interpretation": (
+                f"'{col}' is NOT normally distributed "
+                f"(A²={result.statistic:.4f} > CV={cv:.4f} at α={alpha})."
+                if reject else
+                f"'{col}' appears normally distributed "
+                f"(A²={result.statistic:.4f} ≤ CV={cv:.4f} at α={alpha})."
+            ),
+            "h0": f"{col} follows a normal distribution",
+        }
+
+
+# ---------------------------------------------------------------------------
+# 11. Chi-Square Goodness of Fit
+# ---------------------------------------------------------------------------
+
 class GoodnessOfFitTest(StatisticalTest):
-    """Tests whether observed data follows expected distribution."""
-    
-    def run_test(self, data: pd.DataFrame, col: str, expected_probs: List[float], 
-                 alpha: float = 0.05) -> Tuple[float, float]:
-        """
-        Perform Chi-Square Goodness of Fit test.
-        
-        Args:
-            data: Input DataFrame
-            col: Column to test
-            expected_probs: Expected probabilities or frequencies for each category
-            alpha: Significance level (default: 0.05)
-            
-        Returns:
-            Tuple of (chi2_statistic, p_value)
-        """
-        try:
-            if col not in data.columns:
-                raise ValueError(f"Column {col} not found in DataFrame")
-            
-            if not isinstance(expected_probs, (list, np.ndarray)):
-                raise TypeError("expected_probs must be a list or numpy array")
-            
-            if len(expected_probs) == 0:
-                raise ValueError("expected_probs cannot be empty")
-            
-            observed_counts = data[col].value_counts()
-            observed_freq = np.array([observed_counts.get(i, 0) for i in range(len(expected_probs))])
-            expected_freq = np.array(expected_probs) * np.sum(observed_freq)
-            
-            # Remove zero expected frequencies to avoid division by zero
-            valid_idx = expected_freq > 0
-            observed_freq = observed_freq[valid_idx]
-            expected_freq = expected_freq[valid_idx]
-            
-            chi2, p = stats.chisquare(f_obs=observed_freq, f_exp=expected_freq)
-            
-            logger.info(f"Chi-Square Goodness of Fit Test: {col}")
-            logger.info(f"Test Statistic: {chi2:.4f}, p-value: {p:.6f}")
-            
-            if p < alpha:
-                logger.info(f"Reject null hypothesis (p < {alpha}): Observed differs significantly from expected")
-            else:
-                logger.info(f"Fail to reject null hypothesis (p >= {alpha}): Observed matches expected distribution")
-            
-            return chi2, p
-        except Exception as e:
-            logger.error(f"Error in Goodness of Fit Test: {str(e)}")
-            raise
+    """
+    Chi-square goodness of fit test.
+    Tests whether observed category counts match expected probabilities.
+    """
 
-# Strategy Context for running tests
+    def run_test(
+        self,
+        data: pd.DataFrame,
+        col: str,
+        expected_probs: List[float] = None,
+        alpha: float = 0.05,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        self._check_cols(data, col)
+        value_counts = data[col].value_counts().sort_index()
+        categories   = value_counts.index.tolist()
+        observed     = value_counts.values.astype(float)
+
+        if expected_probs is None:
+            # Default: uniform distribution
+            expected_probs = [1.0 / len(categories)] * len(categories)
+
+        if len(expected_probs) != len(categories):
+            raise ValueError(
+                f"expected_probs length ({len(expected_probs)}) must match "
+                f"number of categories ({len(categories)}): {categories}."
+            )
+
+        expected = np.array(expected_probs, dtype=float) * observed.sum()
+
+        # Remove bins where expected = 0 to avoid division-by-zero
+        valid    = expected > 0
+        observed = observed[valid]
+        expected = expected[valid]
+
+        chi2, p = stats.chisquare(f_obs=observed, f_exp=expected)
+        logger.info(
+            f"GoodnessOfFit [{col}]: χ²={chi2:.4f}, p={p:.6f}"
+        )
+        return self._result(
+            "Chi-Square Goodness of Fit", chi2, p, alpha,
+            f"'{col}' follows the expected distribution",
+            f"'{col}' does NOT follow the expected distribution (χ²={chi2:.4f}, p={p:.4f}).",
+            f"'{col}' is consistent with the expected distribution (p={p:.4f}).",
+            categories=categories,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Context Class
+# ---------------------------------------------------------------------------
+
 class StatisticalTestContext:
-    """Context class that encapsulates statistical test strategy execution."""
-    
+    """
+    Context class for statistical tests using the Strategy pattern.
+
+    Usage
+    -----
+    ctx    = StatisticalTestContext(ChiSquareTest())
+    result = ctx.execute_test(df, "col1", "col2", alpha=0.05)
+    print(result["interpretation"])
+
+    ctx.set_strategy(ANOVATest())
+    result = ctx.execute_test(df, "g1", "g2", "g3")
+    """
+
     def __init__(self, strategy: StatisticalTest):
-        """
-        Initialize context with a statistical test strategy.
-        
-        Args:
-            strategy: Instance of StatisticalTest strategy
-            
-        Raises:
-            TypeError: If strategy is not an instance of StatisticalTest
-        """
         if not isinstance(strategy, StatisticalTest):
-            raise TypeError("Strategy must be an instance of StatisticalTest")
-        
+            raise TypeError(
+                "strategy must be a StatisticalTest instance."
+            )
         self._strategy = strategy
-        logger.debug(f"Context initialized with strategy: {strategy.__class__.__name__}")
+        logger.info(
+            f"StatisticalTestContext initialised with {type(strategy).__name__}."
+        )
 
     def set_strategy(self, strategy: StatisticalTest) -> None:
-        """
-        Switch to a different statistical test strategy.
-        
-        Args:
-            strategy: Instance of StatisticalTest strategy
-            
-        Raises:
-            TypeError: If strategy is not an instance of StatisticalTest
-        """
+        """Swap the active test strategy."""
         if not isinstance(strategy, StatisticalTest):
-            raise TypeError("Strategy must be an instance of StatisticalTest")
-        
+            raise TypeError(
+                "strategy must be a StatisticalTest instance."
+            )
+        logger.info(f"Strategy switched to {type(strategy).__name__}.")
         self._strategy = strategy
-        logger.debug(f"Strategy switched to: {strategy.__class__.__name__}")
 
-    def execute_test(self, data: pd.DataFrame, *args, alpha: float = 0.05) -> Tuple[float, float]:
+    def execute_test(
+        self,
+        data: pd.DataFrame,
+        *args,
+        alpha: float = 0.05,
+        **kwargs,
+    ) -> Dict[str, Any]:
         """
-        Execute the current strategy's test.
-        
-        Args:
-            data: Input DataFrame
-            *args: Arguments to pass to the strategy's run_test method
-            alpha: Significance level (default: 0.05)
-            
-        Returns:
-            Tuple of (test_statistic, p_value)
+        Execute the active strategy's test.
+
+        Parameters
+        ----------
+        data     : Input DataFrame.
+        *args    : Column names (and other positional args) forwarded to the strategy.
+        alpha    : Significance level (default 0.05).
+        **kwargs : Extra keyword args forwarded to the strategy.
+
+        Returns
+        -------
+        dict : See StatisticalTest.run_test() return specification.
         """
-        try:
-            if not isinstance(data, pd.DataFrame):
-                raise TypeError("Data must be a pandas DataFrame")
-            
-            return self._strategy.run_test(data, *args, alpha=alpha)
-        except Exception as e:
-            logger.error(f"Error executing test: {str(e)}")
-            raise
+        if not isinstance(data, pd.DataFrame):
+            raise TypeError("data must be a pandas DataFrame.")
+        return self._strategy.run_test(data, *args, alpha=alpha, **kwargs)
 
 
+# ---------------------------------------------------------------------------
+# Example usage
+# ---------------------------------------------------------------------------
 if __name__ == "__main__":
-    # Configure logging for demo
-    logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
-    
-    # Example: Using iris dataset for demonstrations
+    """
     from sklearn.datasets import load_iris
-    
+    import pandas as pd
+
     iris = load_iris()
-    df = pd.DataFrame(iris.data, columns=iris.feature_names)
-    df['species'] = pd.Categorical.from_codes(iris.target, iris.target_names)
-    
-    # Example 1: Chi-Square Test (Categorical Association)
-    print("\n" + "="*60)
-    print("Example 1: Chi-Square Test - Checking Association")
-    print("="*60)
-    # Create categorical version of sepal length for demonstration
-    df['sepal_length_cat'] = pd.cut(df['sepal length (cm)'], bins=3, labels=['small', 'medium', 'large'])
-    context = StatisticalTestContext(ChiSquareTest())
-    chi2, p_val = context.execute_test(df, 'sepal_length_cat', 'species')
-    print(f"Results: χ² = {chi2:.4f}, p-value = {p_val:.6f}\n")
-    
-    # Example 2: t-Test (Compare means between two groups)
-    print("="*60)
-    print("Example 2: t-Test - Comparing Sepal Lengths")
-    print("="*60)
-    versicolor = df[df['species'] == 'versicolor']['sepal length (cm)']
-    virginica = df[df['species'] == 'virginica']['sepal length (cm)']
-    df_temp = pd.DataFrame({
-        'versicolor': versicolor.reset_index(drop=True),
-        'virginica': virginica.reset_index(drop=True)
-    })
-    context.set_strategy(TTest())
-    t_stat, p_val = context.execute_test(df_temp, 'versicolor', 'virginica')
-    print(f"Results: t = {t_stat:.4f}, p-value = {p_val:.6f}\n")
-    
-    # Example 3: ANOVA Test (Compare means across multiple groups)
-    print("="*60)
-    print("Example 3: ANOVA Test - Sepal Length Across Species")
-    print("="*60)
-    setosa = df[df['species'] == 'setosa']['sepal length (cm)'].reset_index(drop=True)
-    versicolor = df[df['species'] == 'versicolor']['sepal length (cm)'].reset_index(drop=True)
-    virginica = df[df['species'] == 'virginica']['sepal length (cm)'].reset_index(drop=True)
-    df_anova = pd.DataFrame({
-        'setosa': setosa,
-        'versicolor': versicolor,
-        'virginica': virginica
-    })
-    context.set_strategy(ANOVATest())
-    f_stat, p_val = context.execute_test(df_anova, 'setosa', 'versicolor', 'virginica')
-    print(f"Results: F = {f_stat:.4f}, p-value = {p_val:.6f}\n")
-    
-    # Example 4: Correlation Test (Pearson)
-    print("="*60)
-    print("Example 4: Pearson Correlation - Sepal vs Petal Length")
-    print("="*60)
-    context.set_strategy(CorrelationTest())
-    corr, p_val = context.execute_test(df, 'sepal length (cm)', 'petal length (cm)', method='pearson')
-    print(f"Results: r = {corr:.4f}, p-value = {p_val:.6f}\n")
-    
-    # Example 5: Anderson-Darling Normality Test
-    print("="*60)
-    print("Example 5: Anderson-Darling Test - Normality of Sepal Length")
-    print("="*60)
-    context.set_strategy(AndersonDarlingTest())
-    stat, critical = context.execute_test(df, 'sepal length (cm)')
-    print(f"Results: Statistic = {stat:.4f}, Critical Values = {critical}\n")
+    df   = pd.DataFrame(iris.data, columns=iris.feature_names)
+    df["species"] = pd.Categorical.from_codes(iris.target, iris.target_names)
+    df["sepal_cat"] = pd.cut(
+        df["sepal length (cm)"], bins=3, labels=["small", "medium", "large"]
+    )
+
+    ctx = StatisticalTestContext(ChiSquareTest())
+
+    # Chi-Square
+    r = ctx.execute_test(df, "sepal_cat", "species")
+    print(r["interpretation"], "Cramér's V:", r.get("cramers_v"))
+
+    # t-Test
+    versicolor = df[df["species"]=="versicolor"]["sepal length (cm)"].reset_index(drop=True)
+    virginica  = df[df["species"]=="virginica"]["sepal length (cm)"].reset_index(drop=True)
+    df2 = pd.DataFrame({"versicolor": versicolor, "virginica": virginica})
+    ctx.set_strategy(TTest())
+    r = ctx.execute_test(df2, "versicolor", "virginica")
+    print(r["interpretation"])
+
+    # ANOVA
+    ctx.set_strategy(ANOVATest())
+    df3 = pd.DataFrame({s: df[df["species"]==s]["sepal length (cm)"].reset_index(drop=True)
+                        for s in iris.target_names})
+    r = ctx.execute_test(df3, *iris.target_names)
+    print(r["interpretation"])
+
+    # Correlation
+    ctx.set_strategy(CorrelationTest())
+    r = ctx.execute_test(df, "sepal length (cm)", "petal length (cm)", method="pearson")
+    print(r["interpretation"])
+
+    # Anderson-Darling
+    ctx.set_strategy(AndersonDarlingTest())
+    r = ctx.execute_test(df, "sepal length (cm)")
+    print(r["interpretation"])
+
+    # F-Test (two-tailed)
+    ctx.set_strategy(FTest())
+    r = ctx.execute_test(df2, "versicolor", "virginica")
+    print(r["interpretation"])
+    """
+    pass
