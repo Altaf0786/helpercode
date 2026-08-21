@@ -11,30 +11,39 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(
 # Abstract Base Class for Outlier Detection Strategy
 class UnivariateOutlierDetectionStrategy(ABC):
     @abstractmethod
-    def detect_outliers(self, df: pd.Series) -> pd.Series:
+    def detect_outliers(self, series: pd.Series) -> pd.Series:
         pass
 
 # Concrete Strategy for Z-Score Based Outlier Detection (Univariate)
 class ZScoreOutlierDetection(UnivariateOutlierDetectionStrategy):
-    def __init__(self, threshold=3):
+    def __init__(self, threshold: float = 3.0):
         self.threshold = threshold
 
-    def detect_outliers(self, df: pd.Series) -> pd.Series:
-        logging.info(f"Detecting outliers using the Z-score method for {df.name}.")
-        z_scores = np.abs((df - df.mean()) / df.std())
+    def detect_outliers(self, series: pd.Series) -> pd.Series:
+        name = series.name or "Unknown_Series"
+        logging.info(f"Detecting outliers using the Z-score method (threshold={self.threshold}) for {name}.")
+        
+        std = series.std()
+        if std == 0 or pd.isna(std):
+            logging.warning(f"Standard deviation is 0 or NaN for {name}. Returning no outliers.")
+            return pd.Series([False] * len(series), index=series.index)
+            
+        z_scores = np.abs((series - series.mean()) / std)
         outliers = z_scores > self.threshold
-        logging.info(f"Outliers detected with Z-score threshold: {self.threshold} for {df.name}.")
         return outliers
 
 # Concrete Strategy for IQR Based Outlier Detection (Univariate)
 class IQROutlierDetection(UnivariateOutlierDetectionStrategy):
-    def detect_outliers(self, df: pd.Series) -> pd.Series:
-        logging.info(f"Detecting outliers using the IQR method for {df.name}.")
-        Q1 = df.quantile(0.25)
-        Q3 = df.quantile(0.75)
+    def __init__(self, multiplier: float = 1.5):
+        self.multiplier = multiplier
+
+    def detect_outliers(self, series: pd.Series) -> pd.Series:
+        name = series.name or "Unknown_Series"
+        logging.info(f"Detecting outliers using the IQR method (multiplier={self.multiplier}) for {name}.")
+        
+        Q1, Q3 = series.quantile([0.25, 0.75])
         IQR = Q3 - Q1
-        outliers = (df < (Q1 - 1.5 * IQR)) | (df > (Q3 + 1.5 * IQR))
-        logging.info(f"Outliers detected using the IQR method for {df.name}.")
+        outliers = (series < (Q1 - self.multiplier * IQR)) | (series > (Q3 + self.multiplier * IQR))
         return outliers
 
 # Context Class for Univariate Outlier Detection and Handling
@@ -43,112 +52,113 @@ class UnivariateOutlierDetector:
         self._strategy = strategy
         self.outlier_handling_methods = {
             "remove": self._remove_outliers,
-            "cap": self._cap_outliers,
+            "cap": self._winsorize_outliers,
             "winsorize": self._winsorize_outliers,
-            "zscore": self._zscore_outliers,
-            "iqr": self._iqr_outliers
+            "zscore": self._zscore_clip,
+            "iqr": self._iqr_clip
         }
 
     def set_strategy(self, strategy: UnivariateOutlierDetectionStrategy):
-        logging.info("Switching outlier detection strategy.")
+        logging.info(f"Switching outlier detection strategy to {strategy.__class__.__name__}.")
         self._strategy = strategy
 
-    def detect_outliers(self, df: pd.Series) -> pd.Series:
-        logging.info("Executing univariate outlier detection strategy.")
-        return self._strategy.detect_outliers(df)
+    def detect_outliers(self, series: pd.Series) -> pd.Series:
+        return self._strategy.detect_outliers(series)
 
-    def handle_outliers(self, df: pd.Series, method: str = "remove") -> pd.Series:
-        # Detect outliers using the selected strategy
-        outliers = self.detect_outliers(df)
-
-        # Count of outliers detected
+    def handle_outliers(self, series: pd.Series, method: str = "remove") -> pd.Series:
+        name = series.name or "Unknown_Series"
+        outliers = self.detect_outliers(series)
+        
         count_outliers_before = outliers.sum()
-        logging.info(f"Total outliers detected before handling: {count_outliers_before}")
+        logging.info(f"Total outliers detected in '{name}' before handling: {count_outliers_before}")
 
-        # Dynamically select the outlier handling method from the dictionary
+        if count_outliers_before == 0:
+            return series.copy()
+
         if method in self.outlier_handling_methods:
-            return self.outlier_handling_methods[method](df, outliers)
-        else:
-            logging.warning(f"Unknown method '{method}'. No outlier handling performed.")
-            return df
+            return self.outlier_handling_methods[method](series, outliers)
+        
+        logging.warning(f"Unknown method '{method}'. No outlier handling performed.")
+        return series
 
-    def _remove_outliers(self, df: pd.Series, outliers: pd.Series) -> pd.Series:
-        logging.info("Removing outliers from the dataset.")
-        return df[~outliers]
+    def _remove_outliers(self, series: pd.Series, outliers: pd.Series) -> pd.Series:
+        return series[~outliers]
 
-    def _cap_outliers(self, df: pd.Series, outliers: pd.Series) -> pd.Series:
-        logging.info("Capping outliers in the dataset.")
-        return df.clip(lower=df.quantile(0.01), upper=df.quantile(0.99))
+    def _winsorize_outliers(self, series: pd.Series, outliers: pd.Series) -> pd.Series:
+        return series.clip(lower=series.quantile(0.01), upper=series.quantile(0.99))
 
-    def _winsorize_outliers(self, df: pd.Series, outliers: pd.Series) -> pd.Series:
-        logging.info("Winsorizing outliers in the dataset.")
-        lower_limit = df.quantile(0.01)
-        upper_limit = df.quantile(0.99)
-        return df.clip(lower=lower_limit, upper=upper_limit)
+    def _zscore_clip(self, series: pd.Series, outliers: pd.Series) -> pd.Series:
+        mean, std = series.mean(), series.std()
+        return series.clip(lower=mean - 3 * std, upper=mean + 3 * std)
 
-    def _zscore_outliers(self, df: pd.Series, outliers: pd.Series) -> pd.Series:
-        logging.info("Handling outliers using the Z-score method.")
-        z_scores = (df - df.mean()) / df.std()
-        return df.clip(lower=df.mean() - 3 * df.std(), upper=df.mean() + 3 * df.std())
-
-    def _iqr_outliers(self, df: pd.Series, outliers: pd.Series) -> pd.Series:
-        logging.info("Handling outliers using the IQR method.")
-        Q1 = df.quantile(0.25)
-        Q3 = df.quantile(0.75)
+    def _iqr_clip(self, series: pd.Series, outliers: pd.Series) -> pd.Series:
+        Q1, Q3 = series.quantile([0.25, 0.75])
         IQR = Q3 - Q1
-        lower_bound = Q1 - 1.5 * IQR
-        upper_bound = Q3 + 1.5 * IQR
-        return df.clip(lower=lower_bound, upper=upper_bound)
+        return series.clip(lower=Q1 - 1.5 * IQR, upper=Q3 + 1.5 * IQR)
 
-    def visualize_outliers(self, df: pd.Series):
-        logging.info(f"Visualizing outliers for feature: {df.name}")
-        plt.figure(figsize=(10, 6))
-        sns.boxplot(x=df)
-        plt.title(f"Boxplot of {df.name}")
-        plt.show()
-        logging.info("Outlier visualization completed.")
+    # --- UPDATED VISUALIZATION METHODS BELOW ---
 
-    def visualize_before_after(self, df_before: pd.Series, df_after: pd.Series):
-        logging.info("Visualizing before and after outlier handling.")
-        plt.figure(figsize=(12, 6))
+    def _clean_feature_name(self, name: str) -> str:
+        """Helper to format raw column names into readable titles (e.g., 'raw_data' -> 'Raw Data')"""
+        return str(name).replace('_', ' ').title()
 
-        # Boxplot before handling
-        plt.subplot(1, 2, 1)
-        sns.boxplot(x=df_before)
-        plt.title(f"Before Handling: {df_before.name}")
-
-        # Boxplot after handling
-        plt.subplot(1, 2, 2)
-        sns.boxplot(x=df_after)
-        plt.title(f"After Handling: {df_after.name}")
-
+    def visualize_outliers(self, series: pd.Series):
+        raw_name = series.name or "Unknown_Series"
+        clean_name = self._clean_feature_name(raw_name)
+        logging.info(f"Visualizing outliers for feature: {raw_name}")
+        
+        fig, ax = plt.subplots(figsize=(8, 4))
+        sns.boxplot(x=series, ax=ax)
+        
+        # Professional naming convention applied here
+        ax.set_title(f"Outlier Analysis: {clean_name}", fontsize=14, pad=12)
+        ax.set_xlabel(f"{clean_name} Values", fontsize=11)
+        
         plt.tight_layout()
         plt.show()
-        logging.info("Before and after visualization completed.")
+        plt.close(fig)
+
+    def visualize_before_after(self, series_before: pd.Series, series_after: pd.Series):
+        raw_name = series_before.name or "Unknown_Series"
+        clean_name = self._clean_feature_name(raw_name)
+        logging.info(f"Visualizing before and after outlier handling for '{raw_name}'.")
+        
+        fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+
+        # Before Plot
+        sns.boxplot(x=series_before, ax=axes[0], color='lightcoral')
+        axes[0].set_title("Before Treatment", fontsize=12, pad=10)
+        axes[0].set_xlabel(f"{clean_name} (Original)", fontsize=11)
+
+        # After Plot
+        sns.boxplot(x=series_after, ax=axes[1], color='lightgreen')
+        axes[1].set_title("After Treatment", fontsize=12, pad=10)
+        axes[1].set_xlabel(f"{clean_name} (Cleaned)", fontsize=11)
+
+        # Main Super Title
+        plt.suptitle(f"Outlier Treatment Comparison: {clean_name}", fontsize=15, y=1.05)
+        
+        plt.tight_layout()
+        plt.show()
+        plt.close(fig)
 
 # Example usage
 if __name__ == "__main__":
-    # Load the dataset
-  '''  url = 'https://raw.githubusercontent.com/analyticsindiamagazine/MocksDatasets/main/Credit_Card.csv'
-    df = pd.read_csv(url)
+    # np.random.seed(42)
+    # df = pd.DataFrame({
+    #     "customer_age_data": np.random.normal(35, 10, 1000),
+    #     "transaction_amount_usd": np.random.exponential(100, 1000)
+    # })
+    
+    # # Inject severe outliers
+    # df.loc[0:10, "customer_age_data"] = [120, 130, 140, -10, -20, 150, 160, -30, 170, 180, -40]
+    # df.loc[0:10, "transaction_amount_usd"] = [2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000, 6500, 7000, 7500]
 
-    # Select numeric columns for univariate outlier detection
-    df_numeric = df.select_dtypes(include=[np.number]).dropna()
-
-    # Initialize the UnivariateOutlierDetector with the Z-Score based Outlier Detection Strategy
-    outlier_detector = UnivariateOutlierDetector(ZScoreOutlierDetection(threshold=3))
-
-    # Visualize outliers before handling
-    for column in df_numeric.columns:
-        outlier_detector.visualize_outliers(df_numeric[column])
-
-    # Detect and handle outliers dynamically using the selected method (e.g., "iqr")
-    df_cleaned = df_numeric.copy()
-    for column in df_numeric.columns:
-        df_cleaned[column] = outlier_detector.handle_outliers(df_numeric[column], method="iqr")
-
-    # Visualize before and after handling outliers
-    for column in df_numeric.columns:
-        outlier_detector.visualize_before_after(df_numeric[column], df_cleaned[column])
-'''
-pass
+    # df_numeric = df.select_dtypes(include=[np.number]).dropna()
+    # outlier_detector = UnivariateOutlierDetector(IQROutlierDetection(multiplier=1.5))
+    # df_cleaned = df_numeric.copy()
+    
+    # for column in df_numeric.columns:
+    #     outlier_detector.visualize_outliers(df_numeric[column])
+    #     df_cleaned[column] = outlier_detector.handle_outliers(df_numeric[column], method="iqr")
+    #     outlier_detector.visualize_before_after(df_numeric[column], df_cleaned[column])
