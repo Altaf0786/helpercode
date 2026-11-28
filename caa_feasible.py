@@ -181,15 +181,17 @@ class PercentageComparisonStrategy(DistributionComparisonStrategy):
         before = df[column_name].value_counts(normalize=True)
         after  = df_cca[column_name].value_counts(normalize=True)
 
+        # Rename immediately so concat uses explicit keys, not series names,
+        # which avoids the positional {0: ..., 1: ...} key assumption.
         table = (
-            pd.concat([before, after], axis=1)
+            pd.concat(
+                [before.rename("Before CCA (%)"), after.rename("After CCA (%)")],
+                axis=1,
+            )
             .fillna(0)
-            .rename(columns={0: "Before CCA (%)", 1: "After CCA (%)"})
             .mul(100)
             .round(2)
         )
-        # Explicit column rename in case concat uses series names
-        table.columns = ["Before CCA (%)", "After CCA (%)"]
         table["Diff (pp)"] = (table["After CCA (%)"] - table["Before CCA (%)"]).round(2)
 
         print(f"\n  Percentage distribution for '{column_name}':")

@@ -398,19 +398,18 @@ class CategoricalUnivariateAnalysis(UnivariateAnalysisStrategy):
         self, df: pd.DataFrame, feature: str, **kwargs
     ) -> None:
         """Strip plot where y = category count (shows relative category sizes)."""
-        vc_df = (
-            df[feature].value_counts()
-            .reset_index()
-            .rename(columns={feature: feature, "count": "count"})
-        )
-        # pandas ≥2 value_counts().reset_index() → columns [feature, "count"]
-        if "count" not in vc_df.columns:
-            vc_df.columns = [feature, "count"]
+        vc = df[feature].value_counts().reset_index()
+        # pandas ≥2: columns are [feature, "count"]
+        # pandas <2: columns are ["index", feature] — normalise both cases
+        if "count" not in vc.columns:
+            vc.columns = [feature, "count"]
+        elif vc.columns[0] != feature:
+            vc = vc.rename(columns={"index": feature})
 
-        fig, ax = plt.subplots(figsize=(max(8, len(vc_df) * 0.8), 5))
+        fig, ax = plt.subplots(figsize=(max(8, len(vc) * 0.8), 5))
         sns.stripplot(
-            data=vc_df, x=feature, y="count",
-            size=12, jitter=True, palette=_cycle_palette(len(vc_df)), ax=ax,
+            data=vc, x=feature, y="count",
+            size=12, jitter=True, palette=_cycle_palette(len(vc)), ax=ax,
         )
         ax.set_title(f"Strip Plot (Counts) — '{feature}'", fontsize=14)
         ax.set_xlabel(feature)

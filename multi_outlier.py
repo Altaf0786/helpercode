@@ -559,10 +559,35 @@ class OutlierDetection:
         if outlier_column not in df.columns:
             raise ValueError(f"Column '{outlier_column}' not found.")
 
+        n_samples = len(df)
+        if n_samples < 2:
+            raise ValueError(
+                f"t-SNE requires at least 2 samples, got {n_samples}."
+            )
+        if n_samples > 5000:
+            logger.warning(
+                f"t-SNE on {n_samples} samples will be very slow. "
+                "Consider subsampling to <= 5000 rows."
+            )
+        if n_samples > 10000:
+            raise ValueError(
+                f"t-SNE on {n_samples} samples is prohibitively slow. "
+                "Subsample to <= 10000 rows first."
+            )
+
+        # perplexity must be < n_samples
+        perplexity = min(30, max(1, n_samples - 1))
+
         logger.info(
-            f"t-SNE: fitting on {len(df)} samples — this may take a moment."
+            f"t-SNE: fitting on {n_samples} samples "
+            f"(perplexity={perplexity}) — this may take a moment."
         )
-        tsne        = TSNE(n_components=2, random_state=random_state, verbose=0)
+        tsne = TSNE(
+            n_components=2,
+            random_state=random_state,
+            perplexity=perplexity,
+            verbose=0,
+        )
         tsne_result = tsne.fit_transform(df[self.numerical_columns])
 
         mask_normal  = df[outlier_column] == 0

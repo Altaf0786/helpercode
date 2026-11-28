@@ -190,11 +190,8 @@ class ModeFeasibilityChecker:
             if missing:
                 raise ValueError(f"Columns not found in DataFrame: {missing}")
             return [c for c in cat_columns if df[c].isnull().any()]
-        return (
-            df.select_dtypes(include=["object", "category"])
-            .columns[df.select_dtypes(include=["object", "category"]).isnull().any()]
-            .tolist()
-        )
+        cat_df = df.select_dtypes(include=["object", "category"])
+        return cat_df.columns[cat_df.isnull().any()].tolist()
 
     def _resolve_num_columns(
         self,

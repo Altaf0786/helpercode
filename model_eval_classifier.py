@@ -445,13 +445,23 @@ class PrecisionRecallCurveEvaluationStrategy(ClassificationEvaluationStrategy):
             logger.info("Getting prediction probabilities.")
             y_pred_proba = model.predict_proba(X_test)
             
-            # Only works for binary classification
-            if y_pred_proba.shape[1] != 2:
-                logger.warning("PR curve is designed for binary classification. Showing for class 1.")
-                y_test_binary = (y_test == 1).astype(int)
+            # Resolve binary positive class
+            n_classes = y_pred_proba.shape[1]
+            if n_classes != 2:
+                # For multiclass we use class at index 1 (sorted class order) as proxy
+                logger.warning(
+                    "PR curve is designed for binary classification. "
+                    "Binarizing against the first positive class (index 1)."
+                )
+                classes = np.unique(y_test)
+                positive_class = classes[1] if len(classes) > 1 else classes[0]
+                y_test_binary = (y_test == positive_class).astype(int)
                 y_pred_prob = y_pred_proba[:, 1]
             else:
-                y_test_binary = y_test
+                # Binary — positive class is the second in sorted order
+                classes = np.unique(y_test)
+                positive_class = classes[-1]
+                y_test_binary = (y_test == positive_class).astype(int)
                 y_pred_prob = y_pred_proba[:, 1]
 
             logger.info("Computing precision-recall curve.")
@@ -539,14 +549,22 @@ class CalibrationCurveEvaluationStrategy(ClassificationEvaluationStrategy):
             logger.info("Getting prediction probabilities for calibration curve.")
             y_pred_proba = model.predict_proba(X_test)
             
-            # Use probability for positive class (binary classification)
-            if y_pred_proba.shape[1] != 2:
-                logger.warning("Calibration curve is designed for binary classification. Using class 1 probabilities.")
+            # Resolve positive class robustly
+            n_classes = y_pred_proba.shape[1]
+            if n_classes != 2:
+                logger.warning(
+                    "Calibration curve is designed for binary classification. "
+                    "Binarizing against the first positive class (index 1)."
+                )
+                classes = np.unique(y_test)
+                positive_class = classes[1] if len(classes) > 1 else classes[0]
                 y_proba = y_pred_proba[:, 1]
-                y_test_binary = (y_test == 1).astype(int)
+                y_test_binary = (y_test == positive_class).astype(int)
             else:
+                classes = np.unique(y_test)
+                positive_class = classes[-1]
                 y_proba = y_pred_proba[:, 1]
-                y_test_binary = y_test
+                y_test_binary = (y_test == positive_class).astype(int)
 
             logger.info("Computing calibration curve.")
             fraction_pos, mean_pred = calibration_curve(y_test_binary, y_proba, n_bins=self.n_bins)
@@ -642,14 +660,22 @@ class DETCurveEvaluationStrategy(ClassificationEvaluationStrategy):
             logger.info("Getting prediction probabilities for DET curve.")
             y_pred_proba = model.predict_proba(X_test)
             
-            # Use probability for positive class (binary classification)
-            if y_pred_proba.shape[1] != 2:
-                logger.warning("DET curve is designed for binary classification. Using class 1 probabilities.")
+            # Resolve positive class robustly
+            n_classes = y_pred_proba.shape[1]
+            if n_classes != 2:
+                logger.warning(
+                    "DET curve is designed for binary classification. "
+                    "Binarizing against the first positive class (index 1)."
+                )
+                classes = np.unique(y_test)
+                positive_class = classes[1] if len(classes) > 1 else classes[0]
                 y_proba = y_pred_proba[:, 1]
-                y_test_binary = (y_test == 1).astype(int)
+                y_test_binary = (y_test == positive_class).astype(int)
             else:
+                classes = np.unique(y_test)
+                positive_class = classes[-1]
                 y_proba = y_pred_proba[:, 1]
-                y_test_binary = y_test
+                y_test_binary = (y_test == positive_class).astype(int)
 
             logger.info("Computing DET curve.")
             fpr, fnr, _ = det_curve(y_test_binary, y_proba)

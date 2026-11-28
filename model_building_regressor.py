@@ -495,6 +495,11 @@ class ModelBuilder:
     """
 
     def __init__(self, strategy: ModelBuildingRegressorStrategy):
+        if not isinstance(strategy, ModelBuildingRegressorStrategy):
+            raise TypeError(
+                f"strategy must be a ModelBuildingRegressorStrategy, "
+                f"got {type(strategy).__name__}."
+            )
         self._strategy = strategy
         logger.info(
             f"ModelBuilder initialised with {type(strategy).__name__}."
@@ -502,6 +507,11 @@ class ModelBuilder:
 
     def set_strategy(self, strategy: ModelBuildingRegressorStrategy) -> None:
         """Hot-swap the active strategy."""
+        if not isinstance(strategy, ModelBuildingRegressorStrategy):
+            raise TypeError(
+                f"strategy must be a ModelBuildingRegressorStrategy, "
+                f"got {type(strategy).__name__}."
+            )
         logger.info(f"Strategy switched to {type(strategy).__name__}.")
         self._strategy = strategy
 

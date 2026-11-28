@@ -89,6 +89,16 @@ _SKEW_MOD  = 0.5   # 0.5 <= |skew| < 1.0 -> sqrt
                    # |skew| < 0.5  -> none
 
 # ---------------------------------------------------------------------------
+# Named helper functions for FunctionTransformer — lambdas are not
+# picklable and cannot be cloned reliably by sklearn.base.clone().
+# ---------------------------------------------------------------------------
+
+def _sqrt_clip(x):
+    """sqrt with clipping at 0 — safe for non-negative inputs and inverse of np.square."""
+    return np.sqrt(np.clip(x, 0, None))
+
+
+# ---------------------------------------------------------------------------
 # Transform registry
 # Transform classes from feature_encoding.py map to sklearn transformers.
 # FunctionTransformer(check_inverse=False) so sklearn skips the round-trip
@@ -103,13 +113,13 @@ _SKLEARN_TRANSFORMER_REGISTRY = {
                                  check_inverse=False,
                              ),
     SquareRootTransformation: FunctionTransformer(
-                                 func=lambda x: np.sqrt(np.clip(x, 0, None)),
+                                 func=_sqrt_clip,
                                  inverse_func=np.square,
                                  check_inverse=False,
                              ),
     SquareTransformation:    FunctionTransformer(
                                  func=np.square,
-                                 inverse_func=lambda x: np.sqrt(np.clip(x, 0, None)),
+                                 inverse_func=_sqrt_clip,
                                  check_inverse=False,
                              ),
     YeoJohnsonTransformation: PowerTransformer(
@@ -380,7 +390,7 @@ class TransformedTargetRegressorPipeline:
                 else str(self.transform_class)
             ),
             "transform_used":  self.transform_used_,
-            "skewness":        round(self.skewness_, 4) if self.skewness_ else None,
+            "skewness":        round(self.skewness_, 4) if self.skewness_ is not None else None,
             "fitted":          self.tt is not None,
         }
 

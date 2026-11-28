@@ -442,19 +442,17 @@ class DataIngestorFactory:
         if not ext.startswith("."):
             ext = f".{ext}"
 
+        # .zip is not in _EXTENSION_REGISTRY — handle it first
+        if ext == ".zip":
+            return ZipDataIngestor(extract_dir=extract_dir)
+
         ingestor_class = _EXTENSION_REGISTRY.get(ext)
 
         if ingestor_class is None:
-            # Also check .zip which is not in _EXTENSION_REGISTRY
-            if ext == ".zip":
-                return ZipDataIngestor(extract_dir=extract_dir)
             supported = ", ".join(sorted(_EXTENSION_REGISTRY.keys()) + [".zip"])
             raise ValueError(
                 f"No ingestor for '{ext}'. Supported formats: {supported}"
             )
-
-        if ext == ".zip":
-            return ZipDataIngestor(extract_dir=extract_dir)
 
         return ingestor_class()
 

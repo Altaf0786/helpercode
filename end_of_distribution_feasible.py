@@ -127,6 +127,13 @@ class IQRTailImputation(ImputationStrategy):
         q1    = clean.quantile(0.25)
         q3    = clean.quantile(0.75)
         iqr   = q3 - q1
+        if iqr == 0:
+            # Constant or near-constant column — fall back to Gaussian boundaries
+            logging.warning(
+                f"IQRTailImputation: IQR=0 for '{column.name}'. "
+                "Falling back to Gaussian boundaries (mean ± 3·std)."
+            )
+            return GaussianTailImputation().fit(column)
         lower = q1 - 1.5 * iqr
         upper = q3 + 1.5 * iqr
         logging.info(

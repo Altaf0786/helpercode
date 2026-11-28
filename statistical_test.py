@@ -27,7 +27,7 @@ Usage:
 
 import logging
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -505,7 +505,7 @@ class GoodnessOfFitTest(StatisticalTest):
         self,
         data: pd.DataFrame,
         col: str,
-        expected_probs: List[float] = None,
+        expected_probs: Optional[List[float]] = None,
         alpha: float = 0.05,
         **kwargs,
     ) -> Dict[str, Any]:

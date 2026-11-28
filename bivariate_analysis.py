@@ -237,13 +237,20 @@ class NumericalVsNumericalAnalysis(BivariateAnalysisTemplate):
 
         # ---- ecdf -----------------------------------------------------------
         elif plot_type == "ecdf":
+            # hue and label are mutually exclusive in sns.ecdfplot —
+            # when hue is set, seaborn manages the legend internally.
             fig, ax = plt.subplots()
-            sns.ecdfplot(data=df, x=feature1, hue=hue, ax=ax, label=feature1)
-            sns.ecdfplot(data=df, x=feature2, hue=hue, ax=ax, label=feature2)
+            if hue:
+                sns.ecdfplot(data=df, x=feature1, hue=hue, ax=ax)
+                sns.ecdfplot(data=df, x=feature2, hue=hue, ax=ax)
+            else:
+                # No hue — use label so the legend shows feature names
+                sns.ecdfplot(data=df, x=feature1, ax=ax, label=feature1)
+                sns.ecdfplot(data=df, x=feature2, ax=ax, label=feature2)
+                ax.legend()
             ax.set_title(
                 f"ECDF: {feature1} & {feature2}{title_suffix}"
             )
-            ax.legend()
             plt.tight_layout()
             plt.show()
 

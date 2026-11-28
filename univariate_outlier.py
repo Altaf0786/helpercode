@@ -1,4 +1,5 @@
 import logging
+import logging
 from abc import ABC, abstractmethod
 import numpy as np
 import pandas as pd
@@ -43,6 +44,9 @@ class IQROutlierDetection(UnivariateOutlierDetectionStrategy):
         
         Q1, Q3 = series.quantile([0.25, 0.75])
         IQR = Q3 - Q1
+        if IQR == 0 or pd.isna(IQR):
+            logging.warning(f"IQR is 0 or NaN for '{name}'. Returning no outliers.")
+            return pd.Series([False] * len(series), index=series.index)
         outliers = (series < (Q1 - self.multiplier * IQR)) | (series > (Q3 + self.multiplier * IQR))
         return outliers
 
@@ -59,6 +63,11 @@ class UnivariateOutlierDetector:
         }
 
     def set_strategy(self, strategy: UnivariateOutlierDetectionStrategy):
+        if not isinstance(strategy, UnivariateOutlierDetectionStrategy):
+            raise TypeError(
+                f"strategy must be a UnivariateOutlierDetectionStrategy, "
+                f"got {type(strategy).__name__}."
+            )
         logging.info(f"Switching outlier detection strategy to {strategy.__class__.__name__}.")
         self._strategy = strategy
 
@@ -78,8 +87,10 @@ class UnivariateOutlierDetector:
         if method in self.outlier_handling_methods:
             return self.outlier_handling_methods[method](series, outliers)
         
-        logging.warning(f"Unknown method '{method}'. No outlier handling performed.")
-        return series
+        raise ValueError(
+            f"Unknown method '{method}'. "
+            f"Choose from: {list(self.outlier_handling_methods.keys())}."
+        )
 
     def _remove_outliers(self, series: pd.Series, outliers: pd.Series) -> pd.Series:
         return series[~outliers]
@@ -149,16 +160,17 @@ if __name__ == "__main__":
     #     "customer_age_data": np.random.normal(35, 10, 1000),
     #     "transaction_amount_usd": np.random.exponential(100, 1000)
     # })
-    
+    #
     # # Inject severe outliers
     # df.loc[0:10, "customer_age_data"] = [120, 130, 140, -10, -20, 150, 160, -30, 170, 180, -40]
     # df.loc[0:10, "transaction_amount_usd"] = [2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000, 6500, 7000, 7500]
-
+    #
     # df_numeric = df.select_dtypes(include=[np.number]).dropna()
     # outlier_detector = UnivariateOutlierDetector(IQROutlierDetection(multiplier=1.5))
     # df_cleaned = df_numeric.copy()
-    
+    #
     # for column in df_numeric.columns:
     #     outlier_detector.visualize_outliers(df_numeric[column])
     #     df_cleaned[column] = outlier_detector.handle_outliers(df_numeric[column], method="iqr")
     #     outlier_detector.visualize_before_after(df_numeric[column], df_cleaned[column])
+    pass

@@ -462,7 +462,7 @@ class MissingIndicatorStrategy(MissingValueHandlingStrategy):
                 "MissingIndicatorStrategy.transform() called before fit_transform()."
             )
         logging.info("MissingIndicatorStrategy: transform.")
-        scope  = df[self._missing_cols] if self._missing_cols else df
+        scope  = df[self._missing_cols] if self._missing_cols is not None else df
         df_out = df.copy()
 
         indicator_array = self._indicator.transform(scope)
@@ -548,7 +548,9 @@ class DeleteMissingValuesStrategy(MissingValueHandlingStrategy):
                 f"Remaining shape: {df_cleaned.shape}."
             )
         else:
-            dropped = df.shape[1] - df_cleaned.shape[1]
+            # Count against scoped shape so the log reflects what was actually eligible
+            scoped_cols = len(columns) if columns is not None else df.shape[1]
+            dropped = scoped_cols - df_cleaned.shape[1]
             logging.info(
                 f"  Columns dropped: {dropped}. "
                 f"Remaining shape: {df_cleaned.shape}."

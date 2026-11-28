@@ -404,8 +404,10 @@ class ModelEvaluator:
         -------
         Dict[str, Any] : Evaluation results.
         """
-        if X_test.empty or len(y_test) == 0:
-            raise ValueError("Test data cannot be empty.")
+        if isinstance(X_test, pd.DataFrame) and X_test.empty:
+            raise ValueError("X_test cannot be empty.")
+        if len(y_test) == 0:
+            raise ValueError("y_test cannot be empty.")
         logger.info(
             f"ModelEvaluator.evaluate — strategy: {type(self._strategy).__name__}."
         )

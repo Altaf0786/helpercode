@@ -251,11 +251,27 @@ class GeneralizedMultivariateAnalysis(MultivariateAnalysisTemplate):
         pca_result = pca.fit_transform(scaled)
 
         # ── 2-D scatter ──────────────────────────────────────────────
+        target_vals = df[target_column]
+        n_unique    = target_vals.nunique()
+
         fig, ax = plt.subplots(figsize=(9, 6))
-        scatter = ax.scatter(
-            pca_result[:, 0], pca_result[:, 1],
-            alpha=0.6, edgecolors="white", linewidths=0.4, s=40,
-        )
+        if pd.api.types.is_numeric_dtype(target_vals) and n_unique > 10:
+            sc = ax.scatter(
+                pca_result[:, 0], pca_result[:, 1],
+                c=target_vals, cmap="viridis",
+                alpha=0.6, edgecolors="white", linewidths=0.4, s=40,
+            )
+            plt.colorbar(sc, ax=ax, label=target_column)
+        else:
+            # Categorical / low-cardinality target — colour by class
+            for label in target_vals.unique():
+                mask = target_vals == label
+                ax.scatter(
+                    pca_result[mask, 0], pca_result[mask, 1],
+                    alpha=0.6, edgecolors="white", linewidths=0.4,
+                    s=40, label=str(label),
+                )
+            ax.legend(title=target_column, fontsize=9)
         ax.set_xlabel(
             f"PC1 ({pca.explained_variance_ratio_[0]:.1%} variance)"
         )

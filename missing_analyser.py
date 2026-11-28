@@ -232,33 +232,31 @@ class FullMissingnoAnalysis(MissingValuesAnalysisTemplate):
 # Example usage
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
-    """
-    import pandas as pd
-    import numpy as np
-
-    np.random.seed(42)
-    n = 500
-    df = pd.DataFrame({
-        'age':    np.where(np.random.rand(n) < 0.10, np.nan,
-                           np.random.randint(18, 70, n).astype(float)),
-        'salary': np.where(np.random.rand(n) < 0.25, np.nan,
-                           np.random.normal(50000, 15000, n)),
-        'dept':   np.where(np.random.rand(n) < 0.05, np.nan,
-                           np.random.choice(['HR', 'Eng', 'Sales'], n)),
-        'score':  np.random.normal(70, 10, n),   # no missing — should not appear
-    })
-
-    # Lightweight — no extra dependencies
-    analyser = BasicMissingValuesAnalysis()
-    summary  = analyser.analyze(df)
-    print(summary)
-
-    # Step by step
-    analyser.identify_missing_values(df)
-    analyser.visualize_missing_values(df)
-
-    # Full missingno analysis (pip install missingno)
-    analyser2 = FullMissingnoAnalysis()
-    summary2  = analyser2.analyze(df)
-    """
+    # import pandas as pd
+    # import numpy as np
+    #
+    # np.random.seed(42)
+    # n = 500
+    # df = pd.DataFrame({
+    #     'age':    np.where(np.random.rand(n) < 0.10, np.nan,
+    #                        np.random.randint(18, 70, n).astype(float)),
+    #     'salary': np.where(np.random.rand(n) < 0.25, np.nan,
+    #                        np.random.normal(50000, 15000, n)),
+    #     'dept':   np.where(np.random.rand(n) < 0.05, np.nan,
+    #                        np.random.choice(['HR', 'Eng', 'Sales'], n)),
+    #     'score':  np.random.normal(70, 10, n),   # no missing — should not appear
+    # })
+    #
+    # # Lightweight — no extra dependencies
+    # analyser = BasicMissingValuesAnalysis()
+    # summary  = analyser.analyze(df)
+    # print(summary)
+    #
+    # # Step by step
+    # analyser.identify_missing_values(df)
+    # analyser.visualize_missing_values(df)
+    #
+    # # Full missingno analysis (pip install missingno)
+    # analyser2 = FullMissingnoAnalysis()
+    # summary2  = analyser2.analyze(df)
     pass

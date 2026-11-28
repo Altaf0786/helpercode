@@ -23,8 +23,9 @@ import logging
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional, Tuple
 
+import numpy as np
 import pandas as pd
-from sklearn.base import ClassifierMixin
+from sklearn.base import ClassifierMixin, clone
 from sklearn.linear_model import (
     LogisticRegression,
     RidgeClassifier,
@@ -112,15 +113,11 @@ def _strategies_to_unfitted_estimators(
     they handle their own internal cross-validation fitting.
     Passing pre-trained models bypasses cross-validation and gives wrong results.
     """
+    dummy_X = pd.DataFrame({"f": [0.0, 1.0, 0.0, 1.0]})
+    dummy_y = pd.Series([0, 1, 0, 1])
     result = []
     for name, strategy in strategies.items():
-        # Instantiate a fresh unfitted model by calling build_and_train on a
-        # tiny dummy dataset, then clone to get an unfitted copy
-        from sklearn.base import clone
-        import numpy as np
-        dummy_X = pd.DataFrame({"f": [0.0, 1.0, 0.0, 1.0]})
-        dummy_y = pd.Series([0, 1, 0, 1])
-        fitted  = strategy.build_and_train_model(dummy_X, dummy_y)
+        fitted = strategy.build_and_train_model(dummy_X, dummy_y)
         result.append((name, clone(fitted)))
     return result
 
@@ -552,7 +549,6 @@ class StackingClassifierStrategy(ModelBuildingClassifierStrategy):
     ) -> StackingClassifier:
         try:
             logger.info("Initializing Stacking Classifier.")
-            from sklearn.base import clone
 
             # Build unfitted estimators for base models
             base_estimators = _strategies_to_unfitted_estimators(self.classifiers)

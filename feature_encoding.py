@@ -104,6 +104,9 @@ class CommonEncoder(FeatureEngineeringStrategy):
             logging.info(f"{self.__class__.__name__}: fit_transform on {self.features}.")
             self.encoder = self.encoder_class(cols=self.features, **self.params)
             transformed  = self.encoder.fit_transform(df[self.features], y)
+            # Some category_encoders reset the index — restore it before joining
+            # to prevent NaN rows when the original DataFrame has a non-default index.
+            transformed.index = df.index
             result = df.drop(columns=self.features).join(transformed)
             logging.info(f"  Output columns: {result.columns.tolist()}")
             return result
@@ -121,6 +124,8 @@ class CommonEncoder(FeatureEngineeringStrategy):
         try:
             logging.info(f"{self.__class__.__name__}: transform on {self.features}.")
             transformed = self.encoder.transform(df[self.features])
+            # Restore original index in case the encoder reset it
+            transformed.index = df.index
             return df.drop(columns=self.features).join(transformed)
         except Exception as e:
             logging.error(f"transform failed: {e}")
