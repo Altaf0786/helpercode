@@ -181,7 +181,8 @@ class MeanMedianFeasibilityChecker:
         y = df[target_col]
 
         X_train, _, _, _ = train_test_split(
-            X, y, test_size=self.test_size, random_state=self.random_state
+            X, y, test_size=self.test_size, random_state=self.random_state,
+            stratify=y,          # preserves class proportions for any n_classes
         )
 
         candidate_cols = self._resolve_columns(X_train, numeric_cols)
