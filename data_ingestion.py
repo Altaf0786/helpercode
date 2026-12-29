@@ -1,9 +1,10 @@
 import json
 import logging
+import tempfile
 import zipfile
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple, Union
 
 import pandas as pd
 
@@ -409,6 +410,55 @@ class ZipDataIngestor(DataIngestor):
 # ---------------------------------------------------------------------------
 # Factory
 # ---------------------------------------------------------------------------
+# S3 helpers
+# ---------------------------------------------------------------------------
+
+def _download_s3_file(s3_uri: str, download_dir: Optional[Path] = None) -> Path:
+    """
+    Download an object from an s3:// URI to a local file and return its path.
+
+    Credentials are taken from the environment (AWS_* variables, shared
+    credentials file, or an .env file when python-dotenv is installed) —
+    nothing is ever hardcoded here.
+    """
+    try:
+        import boto3
+        from botocore.exceptions import BotoCoreError, ClientError
+    except ImportError as e:
+        raise ImportError(
+            "boto3 is required for S3 ingestion — install it with `pip install boto3`"
+        ) from e
+
+    # Best-effort: load AWS_* variables from a local .env if dotenv is present.
+    try:
+        from dotenv import load_dotenv
+        load_dotenv()
+    except ImportError:
+        pass
+
+    without_scheme = s3_uri[len("s3://"):]
+    bucket, _, key = without_scheme.partition("/")
+    if not bucket or not key:
+        raise ValueError(
+            f"Invalid S3 URI: '{s3_uri}' — expected 's3://<bucket>/<key>'"
+        )
+
+    dest_dir = Path(download_dir) if download_dir else Path(tempfile.gettempdir()) / "s3_ingest"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / Path(key).name
+
+    logging.info(f"Downloading s3://{bucket}/{key} → {dest}")
+    try:
+        boto3.client("s3").download_file(bucket, key, str(dest))
+    except (ClientError, BotoCoreError) as e:
+        raise RuntimeError(f"Failed to download '{s3_uri}': {e}") from e
+
+    return dest
+
+
+# ---------------------------------------------------------------------------
+# Factory
+# ---------------------------------------------------------------------------
 
 class DataIngestorFactory:
     """
@@ -416,11 +466,11 @@ class DataIngestorFactory:
 
     Usage
     -----
-    ingestor = DataIngestorFactory.get_data_ingestor(".csv")
-    ingestor = DataIngestorFactory.from_path(Path("data/train.parquet"))
+    ingestor, path = DataIngestorFactory.from_path(Path("data/train.parquet"))
+    ingestor, path = DataIngestorFactory.from_path("s3://bucket/data/train.csv")
 
     For ZIP files with a custom extract directory:
-    ingestor = DataIngestorFactory.get_data_ingestor(".zip", extract_dir=Path("/tmp/unzipped"))
+    ingestor, path = DataIngestorFactory.from_path(Path("a.zip"), extract_dir=Path("/tmp/unzipped"))
     """
 
     @staticmethod
@@ -458,13 +508,30 @@ class DataIngestorFactory:
 
     @staticmethod
     def from_path(
-        file_path: Path,
+        file_path: Union[str, Path],
         extract_dir: Optional[Path] = None,
-    ) -> DataIngestor:
-        """Infer the correct ingestor directly from a file path."""
-        return DataIngestorFactory.get_data_ingestor(
-            file_path.suffix, extract_dir=extract_dir
+        download_dir: Optional[Path] = None,
+    ) -> Tuple[DataIngestor, Path]:
+        """
+        Infer the correct ingestor from a local path or an s3:// URI.
+
+        For s3:// URIs the file is first downloaded locally (boto3), then the
+        matching ingestor is returned alongside the local file path.
+
+        Returns
+        -------
+        (DataIngestor, Path): the ingestor for the file type and the local
+        path to ingest from.
+        """
+        if isinstance(file_path, str) and file_path.lower().startswith("s3://"):
+            local_path = _download_s3_file(file_path, download_dir)
+        else:
+            local_path = Path(file_path)
+
+        ingestor = DataIngestorFactory.get_data_ingestor(
+            local_path.suffix, extract_dir=extract_dir
         )
+        return ingestor, local_path
 
     @staticmethod
     def supported_formats() -> list:
@@ -482,11 +549,11 @@ if __name__ == "__main__":
     file_path  = Path("your_data.csv")
     output_dir = Path("output")
 
-    # Auto-detect ingestor from file extension
-    ingestor = DataIngestorFactory.from_path(file_path)
+    # Auto-detect ingestor from file extension (local path or s3:// URI)
+    ingestor, local_path = DataIngestorFactory.from_path(file_path)
 
     try:
-        dataframes = ingestor.ingest(file_path)
+        dataframes = ingestor.ingest(local_path)
         for name, df in dataframes.items():
             print(f"{name}: {df.shape}")
             print(df.head())
@@ -496,7 +563,7 @@ if __name__ == "__main__":
 
     # ZIP example with custom extract directory
     zip_path   = Path("archive.zip")
-    ingestor   = DataIngestorFactory.from_path(zip_path, extract_dir=Path("/tmp/unzipped"))
+    ingestor, _ = DataIngestorFactory.from_path(zip_path, extract_dir=Path("/tmp/unzipped"))
     dataframes = ingestor.ingest(zip_path)
 
     # Check supported formats
